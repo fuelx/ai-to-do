@@ -11,7 +11,10 @@ import android.os.Build;
 import android.os.Bundle;
 import android.os.Environment;
 import android.provider.MediaStore;
+import android.view.MotionEvent;
 import android.view.View;
+import android.view.animation.DecelerateInterpolator;
+import android.view.animation.OvershootInterpolator;
 import android.webkit.JavascriptInterface;
 import android.webkit.ValueCallback;
 import android.webkit.WebChromeClient;
@@ -64,9 +67,34 @@ public class MainActivity extends Activity {
         loadConfiguredServer();
 
         btnCheckDue.setOnClickListener(v -> runManualNotificationCheck());
-        btnReload.setOnClickListener(v -> loadConfiguredServer());
+        btnReload.setOnClickListener(v -> {
+            webView.clearCache(false);
+            loadConfiguredServer();
+        });
         btnRetry.setOnClickListener(v -> loadConfiguredServer());
         btnSettings.setOnClickListener(v -> showSetupDialog());
+
+        attachPressAnimation(btnCheckDue);
+        attachPressAnimation(btnReload);
+        attachPressAnimation(btnSettings);
+        attachPressAnimation(btnRetry);
+    }
+
+    private void attachPressAnimation(View target) {
+        target.setOnTouchListener((v, event) -> {
+            switch (event.getActionMasked()) {
+                case MotionEvent.ACTION_DOWN:
+                    v.animate().scaleX(0.93f).scaleY(0.93f).setDuration(90)
+                            .setInterpolator(new DecelerateInterpolator()).start();
+                    break;
+                case MotionEvent.ACTION_UP:
+                case MotionEvent.ACTION_CANCEL:
+                    v.animate().scaleX(1f).scaleY(1f).setDuration(180)
+                            .setInterpolator(new OvershootInterpolator(2.0f)).start();
+                    break;
+            }
+            return false;
+        });
     }
 
     private void requestNotificationPermissionIfNeeded() {
@@ -91,7 +119,19 @@ public class MainActivity extends Activity {
         webView.setWebViewClient(new WebViewClient() {
             @Override
             public void onPageFinished(WebView view, String url) {
-                progressBar.setVisibility(View.GONE);
+                progressBar.animate().alpha(0f).setDuration(180).withEndAction(() -> {
+                    progressBar.setVisibility(View.GONE);
+                    progressBar.setAlpha(1f);
+                }).start();
+                if (offlineOverlay.getVisibility() != View.VISIBLE && webView.getAlpha() < 0.99f) {
+                    webView.setTranslationY(18f);
+                    webView.animate()
+                            .alpha(1f)
+                            .translationY(0f)
+                            .setDuration(260)
+                            .setInterpolator(new DecelerateInterpolator())
+                            .start();
+                }
                 // Run silent due check whenever board loads
                 Executors.newSingleThreadExecutor().execute(() ->
                         TaskPoller.checkAndNotify(getApplicationContext(), false));
@@ -109,10 +149,15 @@ public class MainActivity extends Activity {
             @Override
             public void onProgressChanged(WebView view, int newProgress) {
                 if (newProgress < 100) {
+                    progressBar.animate().cancel();
+                    progressBar.setAlpha(1f);
                     progressBar.setVisibility(View.VISIBLE);
                     progressBar.setProgress(newProgress);
                 } else {
-                    progressBar.setVisibility(View.GONE);
+                    progressBar.animate().alpha(0f).setDuration(180).withEndAction(() -> {
+                        progressBar.setVisibility(View.GONE);
+                        progressBar.setAlpha(1f);
+                    }).start();
                 }
             }
 
@@ -158,14 +203,30 @@ public class MainActivity extends Activity {
 
     private void loadConfiguredServer() {
         String url = Prefs.getServerUrl(this);
-        offlineOverlay.setVisibility(View.GONE);
+        if (offlineOverlay.getVisibility() == View.VISIBLE) {
+            offlineOverlay.animate().alpha(0f).setDuration(160).withEndAction(() -> {
+                offlineOverlay.setVisibility(View.GONE);
+                offlineOverlay.setAlpha(1f);
+            }).start();
+        }
         webView.setVisibility(View.VISIBLE);
+        webView.setAlpha(0f);
         webView.loadUrl(url);
     }
 
     private void showOfflineScreen(String url) {
         offlineDetails.setText("Could not connect to " + url + "\n\nStart Termux and run:\ncd /root/ai-todo && ./start.sh");
-        offlineOverlay.setVisibility(View.VISIBLE);
+        if (offlineOverlay.getVisibility() != View.VISIBLE) {
+            offlineOverlay.setAlpha(0f);
+            offlineOverlay.setTranslationY(24f);
+            offlineOverlay.setVisibility(View.VISIBLE);
+            offlineOverlay.animate()
+                    .alpha(1f)
+                    .translationY(0f)
+                    .setDuration(240)
+                    .setInterpolator(new DecelerateInterpolator())
+                    .start();
+        }
     }
 
     private void runManualNotificationCheck() {

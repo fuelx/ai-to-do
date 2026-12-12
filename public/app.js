@@ -10,7 +10,10 @@
     health: null,
     modalSubtasks: [],
     draggedTaskId: null,
-    lastPlanText: ''
+    lastPlanText: '',
+    hasRenderedOnce: false,
+    highlightTaskId: null,
+    previousCounts: { todo: 0, doing: 0, done: 0 }
   };
 
   const els = {
@@ -25,6 +28,7 @@
     newTaskBtn: document.getElementById('newTaskBtn'),
     dailyPlanBtn: document.getElementById('dailyPlanBtn'),
     exportImportBtn: document.getElementById('exportImportBtn'),
+    smartAddCard: document.querySelector('.smart-add-card'),
     smartAddForm: document.getElementById('smartAddForm'),
     smartAddInput: document.getElementById('smartAddInput'),
     smartAutoSave: document.getElementById('smartAutoSave'),
@@ -82,8 +86,41 @@
     toast.textContent = message;
     els.toastContainer.appendChild(toast);
     setTimeout(() => {
-      toast.remove();
-    }, 3400);
+      toast.classList.add('toast-leaving');
+      setTimeout(() => toast.remove(), 220);
+    }, 3200);
+  }
+
+  function spawnConfettiBurst(anchorEl) {
+    if (window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      return;
+    }
+    const rect = anchorEl
+      ? anchorEl.getBoundingClientRect()
+      : { left: window.innerWidth / 2, top: window.innerHeight / 2, width: 0, height: 0 };
+    const originX = rect.left + rect.width / 2;
+    const originY = rect.top + rect.height / 2;
+
+    const burst = document.createElement('div');
+    burst.className = 'confetti-burst';
+    burst.style.left = `${originX}px`;
+    burst.style.top = `${originY}px`;
+
+    const colors = ['#4f46e5', '#14b8a6', '#16a34a', '#f59e0b', '#ec4899'];
+    const count = 12;
+    for (let i = 0; i < count; i += 1) {
+      const dot = document.createElement('span');
+      dot.className = 'confetti-dot';
+      const angle = (Math.PI * 2 * i) / count + (Math.random() * 0.35 - 0.175);
+      const dist = 26 + Math.random() * 34;
+      dot.style.setProperty('--tx', `${Math.round(Math.cos(angle) * dist)}px`);
+      dot.style.setProperty('--ty', `${Math.round(Math.sin(angle) * dist - 8)}px`);
+      dot.style.background = colors[i % colors.length];
+      burst.appendChild(dot);
+    }
+
+    document.body.appendChild(burst);
+    setTimeout(() => burst.remove(), 720);
   }
 
   async function api(path, options = {}) {
@@ -129,6 +166,10 @@
 
   function toggleTheme() {
     const current = document.documentElement.getAttribute('data-theme') || 'light';
+    els.themeToggleBtn.classList.remove('spinning');
+    void els.themeToggleBtn.offsetWidth;
+    els.themeToggleBtn.classList.add('spinning');
+    setTimeout(() => els.themeToggleBtn.classList.remove('spinning'), 380);
     applyTheme(current === 'dark' ? 'light' : 'dark');
   }
 
@@ -259,6 +300,13 @@
   }
 
   function renderBoard() {
+    const firstRects = new Map();
+    if (state.hasRenderedOnce) {
+      document.querySelectorAll('.task-card[data-task-id]').forEach((el) => {
+        firstRects.set(el.dataset.taskId, el.getBoundingClientRect());
+      });
+    }
+
     const filtered = getFilteredTasks();
     const activeFilter =
       state.filters.q ||
@@ -277,10 +325,19 @@
       grouped[bucket].push(task);
     }
 
+    let cardIdx = 0;
+    const newCards = [];
     for (const status of ['todo', 'doing', 'done']) {
       const listEl = els.columns[status];
       const items = grouped[status];
-      els.counts[status].textContent = String(items.length);
+      const countEl = els.counts[status];
+      countEl.textContent = String(items.length);
+      if (state.hasRenderedOnce && state.previousCounts[status] !== items.length) {
+        countEl.classList.remove('bump');
+        void countEl.offsetWidth;
+        countEl.classList.add('bump');
+      }
+      state.previousCounts[status] = items.length;
       listEl.innerHTML = '';
 
       // Show/hide columns if status filter is specific
@@ -300,14 +357,54 @@
       }
 
       for (const task of items) {
-        listEl.appendChild(buildTaskCard(task));
+        const card = buildTaskCard(task, cardIdx);
+        cardIdx += 1;
+        listEl.appendChild(card);
+        newCards.push(card);
       }
     }
+
+    // FLIP transition for moved cards
+    if (firstRects.size > 0) {
+      const movedCards = [];
+      for (const card of newCards) {
+        const prev = firstRects.get(card.dataset.taskId);
+        if (!prev) continue;
+        const next = card.getBoundingClientRect();
+        const dx = prev.left - next.left;
+        const dy = prev.top - next.top;
+        if (Math.abs(dx) > 1 || Math.abs(dy) > 1) {
+          card.style.transition = 'none';
+          card.style.transform = `translate(${dx}px, ${dy}px)`;
+          movedCards.push(card);
+        }
+      }
+      if (movedCards.length > 0) {
+        requestAnimationFrame(() => {
+          for (const card of movedCards) {
+            card.getBoundingClientRect();
+            card.style.transition = '';
+            card.style.transform = '';
+          }
+        });
+      }
+    }
+
+    state.hasRenderedOnce = true;
+    state.highlightTaskId = null;
   }
 
-  function buildTaskCard(task) {
+  function buildTaskCard(task, staggerIndex = 0) {
     const card = document.createElement('article');
-    card.className = `task-card${task.status === 'done' ? ' is-done' : ''}`;
+    const prioClass = `prio-${task.priority || 'medium'}`;
+    let animClass = '';
+    if (!state.hasRenderedOnce) {
+      animClass = ' is-entering';
+      card.style.setProperty('--stagger', String(staggerIndex));
+    } else if (task.id === state.highlightTaskId) {
+      animClass = ' is-new';
+    }
+    card.className = `task-card ${prioClass}${task.status === 'done' ? ' is-done' : ''}${animClass}`;
     card.draggable = true;
     card.dataset.taskId = task.id;
 
@@ -397,10 +494,19 @@
       subBox.className = 'subtasks-box';
 
       const doneCount = task.subtasks.filter((s) => s.done).length;
+      const pct = Math.round((doneCount / task.subtasks.length) * 100);
       const subHead = document.createElement('div');
       subHead.className = 'subtasks-header';
       subHead.textContent = `Subtasks (${doneCount}/${task.subtasks.length})`;
       subBox.appendChild(subHead);
+
+      const progTrack = document.createElement('div');
+      progTrack.className = 'subtask-progress-track';
+      const progFill = document.createElement('div');
+      progFill.className = 'subtask-progress-fill';
+      progFill.style.width = `${pct}%`;
+      progTrack.appendChild(progFill);
+      subBox.appendChild(progTrack);
 
       for (const sub of task.subtasks) {
         const row = document.createElement('label');
@@ -508,8 +614,13 @@
   async function updateTaskStatus(id, status) {
     const task = state.tasks.find((t) => t.id === id);
     if (!task || task.status === status) return;
+    const prevEl = document.querySelector(`.task-card[data-task-id="${CSS.escape(id)}"]`);
     const updated = await patchTask(id, { status });
     if (updated) {
+      if (status === 'done') {
+        const doneCard = document.querySelector(`.task-card[data-task-id="${CSS.escape(id)}"]`);
+        spawnConfettiBurst(doneCard || prevEl);
+      }
       showToast(`Moved "${updated.title}" to ${status.toUpperCase()}`, 'success');
     }
   }
@@ -517,13 +628,21 @@
   async function deleteTask(id) {
     const task = state.tasks.find((t) => t.id === id);
     if (!task) return;
+    const cardEl = document.querySelector(`.task-card[data-task-id="${CSS.escape(id)}"]`);
     try {
-      await api(`/api/tasks/${encodeURIComponent(id)}`, { method: 'DELETE' });
+      const apiPromise = api(`/api/tasks/${encodeURIComponent(id)}`, { method: 'DELETE' });
+      if (cardEl) {
+        cardEl.classList.add('is-deleting');
+        await Promise.all([apiPromise, new Promise((r) => setTimeout(r, 175))]);
+      } else {
+        await apiPromise;
+      }
       state.tasks = state.tasks.filter((t) => t.id !== id);
       populateTagFilter();
       renderBoard();
       showToast(`Deleted "${task.title}"`, 'info');
     } catch (err) {
+      if (cardEl) cardEl.classList.remove('is-deleting');
       showToast(`Delete failed: ${err.message}`, 'error');
     }
   }
@@ -555,11 +674,17 @@
 
   // Modal helpers
   function openModal(modalEl) {
+    modalEl.classList.remove('closing');
     modalEl.classList.remove('hidden');
   }
 
   function closeModal(modalEl) {
-    modalEl.classList.add('hidden');
+    if (modalEl.classList.contains('hidden') || modalEl.classList.contains('closing')) return;
+    modalEl.classList.add('closing');
+    setTimeout(() => {
+      modalEl.classList.add('hidden');
+      modalEl.classList.remove('closing');
+    }, 175);
   }
 
   function openTaskModal(task = null, presetStatus = 'todo', presetData = null) {
@@ -659,6 +784,7 @@
           body: JSON.stringify(payload)
         });
         state.tasks = state.tasks.map((t) => (t.id === id ? updated : t));
+        state.highlightTaskId = updated.id;
         showToast('Task updated.', 'success');
       } else {
         const created = await api('/api/tasks', {
@@ -666,6 +792,7 @@
           body: JSON.stringify(payload)
         });
         state.tasks.unshift(created);
+        state.highlightTaskId = created.id;
         showToast('Task added.', 'success');
       }
       populateTagFilter();
@@ -719,6 +846,7 @@
           body: JSON.stringify({ ...parsed, status: 'todo' })
         });
         state.tasks.unshift(created);
+        state.highlightTaskId = created.id;
         populateTagFilter();
         renderBoard();
         els.smartPreview.classList.add('hidden');
@@ -763,6 +891,7 @@
 
     const autoSave = els.smartAutoSave.checked;
     els.smartPreview.classList.add('hidden');
+    if (els.smartAddCard) els.smartAddCard.classList.add('is-thinking');
     els.smartAddSubmit.disabled = true;
     els.smartAddSubmit.textContent = 'Parsing…';
     setSmartStatus('Asking local Ollama model to parse task… (may take a few seconds on ARM64)');
@@ -775,6 +904,7 @@
 
       if (data.saved && data.task) {
         state.tasks.unshift(data.task);
+        state.highlightTaskId = data.task.id;
         populateTagFilter();
         renderBoard();
         els.smartAddInput.value = '';
@@ -791,6 +921,7 @@
         checkHealth(false);
       }
     } finally {
+      if (els.smartAddCard) els.smartAddCard.classList.remove('is-thinking');
       els.smartAddSubmit.disabled = false;
       els.smartAddSubmit.textContent = 'Smart Add';
     }
@@ -799,6 +930,8 @@
   // AI Breakdown
   async function handleBreakdown(task, btn) {
     const origText = btn.textContent;
+    const cardEl = btn.closest('.task-card');
+    if (cardEl) cardEl.classList.add('is-thinking');
     btn.disabled = true;
     btn.textContent = 'Thinking…';
 
@@ -812,6 +945,7 @@
       });
       if (data.task) {
         state.tasks = state.tasks.map((t) => (t.id === task.id ? data.task : t));
+        state.highlightTaskId = task.id;
         renderBoard();
         showToast(`Added ${data.subtasks.length} subtasks to "${task.title}"`, 'success');
       }
@@ -821,6 +955,7 @@
         showOllamaAlert('AI Breakdown unavailable', err.message, err.code !== 'MODEL_NOT_FOUND');
       }
     } finally {
+      if (cardEl) cardEl.classList.remove('is-thinking');
       btn.disabled = false;
       btn.textContent = origText;
     }
@@ -831,8 +966,14 @@
     openModal(els.planModal);
     els.copyPlanBtn.classList.add('hidden');
     els.regeneratePlanBtn.disabled = true;
-    els.planBody.innerHTML =
-      '<p class="muted">Generating your daily plan with Ollama… Please wait.</p>';
+    els.planBody.innerHTML = `
+      <p class="muted">Generating your daily plan with Ollama… Please wait.</p>
+      <div class="plan-skeleton" aria-hidden="true">
+        <div class="skeleton-line"></div>
+        <div class="skeleton-line"></div>
+        <div class="skeleton-line short"></div>
+      </div>
+    `;
 
     try {
       const data = await api('/api/ai/plan', {
