@@ -9,8 +9,28 @@ class GeminiClient {
     this.baseUrl = 'https://generativelanguage.googleapis.com/v1beta';
   }
 
-  isConfigured() {
-    return Boolean(this.apiKey && this.apiKey.trim());
+  isConfigured(overrideKey) {
+    const key = overrideKey !== undefined && String(overrideKey).trim()
+      ? String(overrideKey).trim()
+      : this.apiKey;
+    return Boolean(key && key.trim());
+  }
+
+  resolveEffective(apiKeyOverride, modelOverride) {
+    const key = apiKeyOverride && String(apiKeyOverride).trim()
+      ? String(apiKeyOverride).trim()
+      : String(this.apiKey || '').trim();
+    const model = modelOverride && String(modelOverride).trim()
+      ? String(modelOverride).trim()
+      : this.model;
+    return { key, model };
+  }
+
+  getKeyHint(key) {
+    const k = String(key || '').trim();
+    if (!k) return null;
+    if (k.length <= 8) return '****';
+    return `${k.slice(0, 4)}...${k.slice(-4)}`;
   }
 
   async fetchWithTimeout(url, options, timeoutMs) {
@@ -36,26 +56,29 @@ class GeminiClient {
     }
   }
 
-  async checkHealth() {
+  async checkHealth({ apiKeyOverride, modelOverride } = {}) {
     const startedAt = Date.now();
-    if (!this.isConfigured()) {
+    const { key, model } = this.resolveEffective(apiKeyOverride, modelOverride);
+
+    if (!key) {
       return {
         configured: false,
+        keyHint: null,
         reachable: false,
-        modelConfigured: this.model,
+        modelConfigured: model,
         modelAvailable: false,
         latencyMs: 0,
-        error: 'GEMINI_API_KEY is not set in .env or environment.'
+        error: 'Gemini API key is not set. Open AI Setup in the app to pass your key.'
       };
     }
 
     try {
-      const url = `${this.baseUrl}/models/${encodeURIComponent(this.model)}`;
+      const url = `${this.baseUrl}/models/${encodeURIComponent(model)}`;
       const res = await this.fetchWithTimeout(
         url,
         {
           method: 'GET',
-          headers: { 'x-goog-api-key': this.apiKey }
+          headers: { 'x-goog-api-key': key }
         },
         this.healthTimeoutMs
       );
@@ -63,19 +86,21 @@ class GeminiClient {
       if (res.status === 400 || res.status === 401 || res.status === 403) {
         return {
           configured: true,
+          keyHint: this.getKeyHint(key),
           reachable: true,
-          modelConfigured: this.model,
+          modelConfigured: model,
           modelAvailable: false,
           latencyMs: Date.now() - startedAt,
-          error: 'Gemini API key was rejected. Check GEMINI_API_KEY in .env.'
+          error: 'Gemini API key was rejected. Check your key in AI Setup.'
         };
       }
 
       if (!res.ok) {
         return {
           configured: true,
+          keyHint: this.getKeyHint(key),
           reachable: false,
-          modelConfigured: this.model,
+          modelConfigured: model,
           modelAvailable: false,
           latencyMs: Date.now() - startedAt,
           error: `Gemini responded with HTTP ${res.status}`
@@ -84,8 +109,9 @@ class GeminiClient {
 
       return {
         configured: true,
+        keyHint: this.getKeyHint(key),
         reachable: true,
-        modelConfigured: this.model,
+        modelConfigured: model,
         modelAvailable: true,
         latencyMs: Date.now() - startedAt,
         error: null
@@ -93,8 +119,9 @@ class GeminiClient {
     } catch (err) {
       return {
         configured: true,
+        keyHint: this.getKeyHint(key),
         reachable: false,
-        modelConfigured: this.model,
+        modelConfigured: model,
         modelAvailable: false,
         latencyMs: Date.now() - startedAt,
         error: err.message
@@ -102,16 +129,17 @@ class GeminiClient {
     }
   }
 
-  async generateStrictJson({ system, prompt }) {
-    if (!this.isConfigured()) {
+  async generateStrictJson({ system, prompt, apiKeyOverride, modelOverride }) {
+    const { key, model } = this.resolveEffective(apiKeyOverride, modelOverride);
+    if (!key) {
       throw new OllamaError(
         'MISSING_KEY',
-        'Gemini API key is not configured. Add GEMINI_API_KEY to .env (untracked).',
+        'Gemini API key is not configured. Open AI Setup in the app to enter your key.',
         503
       );
     }
 
-    const url = `${this.baseUrl}/models/${encodeURIComponent(this.model)}:generateContent`;
+    const url = `${this.baseUrl}/models/${encodeURIComponent(model)}:generateContent`;
     const payload = {
       systemInstruction: {
         parts: [{ text: system }]
@@ -135,7 +163,7 @@ class GeminiClient {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
-          'x-goog-api-key': this.apiKey
+          'x-goog-api-key': key
         },
         body: JSON.stringify(payload)
       },

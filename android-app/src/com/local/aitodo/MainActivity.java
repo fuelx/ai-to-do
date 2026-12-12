@@ -16,7 +16,9 @@ import android.os.Environment;
 import android.os.VibrationEffect;
 import android.os.Vibrator;
 import android.provider.MediaStore;
+import android.text.InputType;
 import android.view.MotionEvent;
+import android.widget.ScrollView;
 import android.view.View;
 import android.view.animation.DecelerateInterpolator;
 import android.view.animation.OvershootInterpolator;
@@ -250,10 +252,12 @@ public class MainActivity extends Activity {
     }
 
     private void showSetupDialog() {
+        ScrollView scroll = new ScrollView(this);
         LinearLayout container = new LinearLayout(this);
         container.setOrientation(LinearLayout.VERTICAL);
         int pad = (int) (18 * getResources().getDisplayMetrics().density);
         container.setPadding(pad, pad, pad, pad);
+        scroll.addView(container);
 
         TextView urlLabel = new TextView(this);
         urlLabel.setText("Server URL (default http://localhost:3000)");
@@ -263,6 +267,34 @@ public class MainActivity extends Activity {
         urlInput.setText(Prefs.getServerUrl(this));
         urlInput.setSingleLine(true);
         container.addView(urlInput);
+
+        TextView geminiLabel = new TextView(this);
+        geminiLabel.setText("Gemini API Key (optional, stored on device only)");
+        geminiLabel.setPadding(0, pad / 2, 0, 0);
+        container.addView(geminiLabel);
+
+        EditText geminiKeyInput = new EditText(this);
+        geminiKeyInput.setHint("AIza...");
+        geminiKeyInput.setText(Prefs.getGeminiApiKey(this));
+        geminiKeyInput.setSingleLine(true);
+        geminiKeyInput.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        container.addView(geminiKeyInput);
+
+        Button getKeyBtn = new Button(this);
+        getKeyBtn.setText("Sign in with Google & Get Key ↗");
+        getKeyBtn.setAllCaps(false);
+        getKeyBtn.setOnClickListener(v -> openUrlInBrowser("https://aistudio.google.com/apikey"));
+        container.addView(getKeyBtn);
+
+        TextView modelLabel = new TextView(this);
+        modelLabel.setText("Gemini Model");
+        modelLabel.setPadding(0, pad / 2, 0, 0);
+        container.addView(modelLabel);
+
+        EditText modelInput = new EditText(this);
+        modelInput.setText(Prefs.getGeminiModel(this));
+        modelInput.setSingleLine(true);
+        container.addView(modelInput);
 
         TextView leadLabel = new TextView(this);
         leadLabel.setText("Notify before due time (minutes)");
@@ -281,14 +313,17 @@ public class MainActivity extends Activity {
 
         new AlertDialog.Builder(this)
                 .setTitle("AI To-Do Android Setup")
-                .setView(container)
+                .setView(scroll)
                 .setPositiveButton("Save & Connect", (d, w) -> {
                     Prefs.setServerUrl(this, urlInput.getText().toString());
+                    Prefs.setGeminiApiKey(this, geminiKeyInput.getText().toString());
+                    Prefs.setGeminiModel(this, modelInput.getText().toString());
                     Prefs.setNotificationsEnabled(this, notifyToggle.isChecked());
                     try {
                         Prefs.setLeadMinutes(this, Integer.parseInt(leadInput.getText().toString().trim()));
                     } catch (NumberFormatException ignored) {}
                     ReminderReceiver.scheduleNext(this);
+                    webView.clearCache(false);
                     loadConfiguredServer();
                 })
                 .setNeutralButton("Test Notification", (d, w) -> {
@@ -302,6 +337,16 @@ public class MainActivity extends Activity {
                 })
                 .setNegativeButton("Cancel", null)
                 .show();
+    }
+
+    private void openUrlInBrowser(String url) {
+        try {
+            Intent intent = new Intent(Intent.ACTION_VIEW, Uri.parse(url));
+            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            startActivity(intent);
+        } catch (Exception e) {
+            Toast.makeText(this, "Could not open browser: " + e.getMessage(), Toast.LENGTH_LONG).show();
+        }
     }
 
     @Override
@@ -413,6 +458,28 @@ public class MainActivity extends Activity {
                     "25-minute timer finished for: " + clean,
                     NotificationHelper.CHANNEL_DUE
             );
+        }
+
+        @JavascriptInterface
+        public String getGeminiApiKey() {
+            return Prefs.getGeminiApiKey(MainActivity.this);
+        }
+
+        @JavascriptInterface
+        public String getGeminiModel() {
+            return Prefs.getGeminiModel(MainActivity.this);
+        }
+
+        @JavascriptInterface
+        public void setGeminiConfig(String apiKey, String model) {
+            Prefs.setGeminiApiKey(MainActivity.this, apiKey);
+            Prefs.setGeminiModel(MainActivity.this, model);
+        }
+
+        @JavascriptInterface
+        public void openExternalUrl(String url) {
+            if (url == null || (!url.startsWith("https://") && !url.startsWith("http://"))) return;
+            runOnUiThread(() -> openUrlInBrowser(url));
         }
     }
 }

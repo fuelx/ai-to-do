@@ -1697,6 +1697,78 @@ textarea {
   50% { box-shadow: 0 0 0 7px rgba(20, 184, 166, 0.24), var(--shadow-lift); }
 }
 
+/* AI First-Time Setup Modal */
+.setup-option-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 13px;
+  border-radius: var(--radius-sm);
+  background: var(--surface-alt);
+  border: 1px solid var(--border);
+  animation: cardStaggerIn 0.28s var(--ease-spring) forwards;
+}
+
+.setup-gemini-card {
+  border-color: rgba(99, 102, 241, 0.45);
+  background: linear-gradient(145deg, rgba(99, 102, 241, 0.08), rgba(20, 184, 166, 0.06));
+}
+
+.setup-option-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.setup-option-head h4,
+.setup-option-head p {
+  margin: 0;
+}
+
+.btn-google {
+  background: var(--surface);
+  border-color: var(--border);
+  color: var(--text);
+  justify-content: center;
+  box-shadow: var(--shadow-card);
+}
+
+.btn-google span {
+  display: inline-grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: linear-gradient(135deg, #4285f4, #34a853, #fbbc05, #ea4335);
+  color: #fff;
+  font-weight: 800;
+  font-size: 0.78rem;
+}
+
+.key-input-wrap {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+}
+
+.key-input-wrap input {
+  flex: 1;
+  padding: 9px 11px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text);
+  font-size: 0.88rem;
+}
+
+.setup-btn-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,

@@ -7,20 +7,23 @@ class AiRouter {
     this.gemini = geminiClient;
   }
 
-  resolveProvider(requestedProvider) {
+  resolveProvider(requestedProvider, geminiKeyOverride) {
     const mode = requestedProvider ? normalizeProvider(requestedProvider) : this.defaultProvider;
     if (mode === 'gemini') return 'gemini';
     if (mode === 'ollama') return 'ollama';
-    return this.gemini.isConfigured() ? 'gemini' : 'ollama';
+    return this.gemini.isConfigured(geminiKeyOverride) ? 'gemini' : 'ollama';
   }
 
-  async checkHealth(requestedProvider) {
+  async checkHealth(requestedProvider, { geminiKeyOverride, geminiModelOverride } = {}) {
     const [geminiStatus, ollamaStatus] = await Promise.all([
-      this.gemini.checkHealth(),
+      this.gemini.checkHealth({
+        apiKeyOverride: geminiKeyOverride,
+        modelOverride: geminiModelOverride
+      }),
       this.ollama.checkHealth()
     ]);
 
-    const activeProvider = this.resolveProvider(requestedProvider);
+    const activeProvider = this.resolveProvider(requestedProvider, geminiKeyOverride);
     return {
       activeProvider,
       defaultProvider: this.defaultProvider,
@@ -29,11 +32,26 @@ class AiRouter {
     };
   }
 
-  async generateStrictJson({ system, prompt, schema, provider }) {
-    const selected = this.resolveProvider(provider);
+  async generateStrictJson({
+    system,
+    prompt,
+    schema,
+    provider,
+    geminiKeyOverride,
+    geminiModelOverride
+  }) {
+    const selected = this.resolveProvider(provider, geminiKeyOverride);
     if (selected === 'gemini') {
-      const data = await this.gemini.generateStrictJson({ system, prompt });
-      return { data, provider: 'gemini', model: this.gemini.model };
+      const effectiveModel = geminiModelOverride && String(geminiModelOverride).trim()
+        ? String(geminiModelOverride).trim()
+        : this.gemini.model;
+      const data = await this.gemini.generateStrictJson({
+        system,
+        prompt,
+        apiKeyOverride: geminiKeyOverride,
+        modelOverride: effectiveModel
+      });
+      return { data, provider: 'gemini', model: effectiveModel };
     }
     const data = await this.ollama.generateStrictJson({ system, prompt, schema });
     return { data, provider: 'ollama', model: this.ollama.model };

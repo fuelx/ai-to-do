@@ -8,9 +8,12 @@ public final class Prefs {
     private static final String KEY_SERVER_URL = "server_url";
     private static final String KEY_NOTIFY_ENABLED = "notify_enabled";
     private static final String KEY_LEAD_MINUTES = "lead_minutes";
+    private static final String KEY_GEMINI_API_KEY = "gemini_api_key";
+    private static final String KEY_GEMINI_MODEL = "gemini_model";
 
     public static final String DEFAULT_SERVER_URL = "http://localhost:3000";
     public static final int DEFAULT_LEAD_MINUTES = 60;
+    public static final String DEFAULT_GEMINI_MODEL = "gemini-2.5-flash";
 
     private Prefs() {}
 
@@ -53,5 +56,28 @@ public final class Prefs {
 
     public static void markNotified(Context ctx, String taskId, String dueKey) {
         prefs(ctx).edit().putBoolean("notified_" + taskId + "_" + dueKey, true).apply();
+    }
+
+    public static String getGeminiApiKey(Context ctx) {
+        String key = prefs(ctx).getString(KEY_GEMINI_API_KEY, "");
+        return key == null ? "" : key.trim();
+    }
+
+    public static void setGeminiApiKey(Context ctx, String apiKey) {
+        String cleaned = apiKey == null ? "" : apiKey.trim();
+        prefs(ctx).edit().putString(KEY_GEMINI_API_KEY, cleaned).apply();
+    }
+
+    public static String getGeminiModel(Context ctx) {
+        String model = prefs(ctx).getString(KEY_GEMINI_MODEL, DEFAULT_GEMINI_MODEL);
+        if (model == null || model.trim().isEmpty()) return DEFAULT_GEMINI_MODEL;
+        return model.trim();
+    }
+
+    public static void setGeminiModel(Context ctx, String model) {
+        String cleaned = (model == null || model.trim().isEmpty())
+                ? DEFAULT_GEMINI_MODEL
+                : model.trim();
+        prefs(ctx).edit().putString(KEY_GEMINI_MODEL, cleaned).apply();
     }
 }

@@ -10,6 +10,8 @@
       sort: 'newest'
     },
     provider: localStorage.getItem('ai-todo-provider') || 'auto',
+    geminiApiKey: localStorage.getItem('ai-todo-gemini-key') || '',
+    geminiModel: localStorage.getItem('ai-todo-gemini-model') || 'gemini-2.5-flash',
     health: null,
     modalSubtasks: [],
     draggedTaskId: null,
@@ -32,6 +34,7 @@
     healthBadge: document.getElementById('healthBadge'),
     healthText: document.getElementById('healthText'),
     providerSwitch: document.getElementById('providerSwitch'),
+    aiSetupBtn: document.getElementById('aiSetupBtn'),
     nextTaskBtn: document.getElementById('nextTaskBtn'),
     archiveModalBtn: document.getElementById('archiveModalBtn'),
     archiveDoneBtn: document.getElementById('archiveDoneBtn'),
@@ -111,8 +114,59 @@
     runImportBtn: document.getElementById('runImportBtn'),
     archiveModal: document.getElementById('archiveModal'),
     archiveList: document.getElementById('archiveList'),
+    aiSetupModal: document.getElementById('aiSetupModal'),
+    googleSignInKeyBtn: document.getElementById('googleSignInKeyBtn'),
+    geminiKeyInput: document.getElementById('geminiKeyInput'),
+    toggleGeminiKeyVisBtn: document.getElementById('toggleGeminiKeyVisBtn'),
+    geminiModelSelect: document.getElementById('geminiModelSelect'),
+    aiSetupFeedback: document.getElementById('aiSetupFeedback'),
+    saveGeminiSetupBtn: document.getElementById('saveGeminiSetupBtn'),
+    clearGeminiKeyBtn: document.getElementById('clearGeminiKeyBtn'),
+    setupOllamaStatusText: document.getElementById('setupOllamaStatusText'),
+    useOllamaSetupBtn: document.getElementById('useOllamaSetupBtn'),
+    skipAiSetupBtn: document.getElementById('skipAiSetupBtn'),
     toastContainer: document.getElementById('toastContainer')
   };
+
+  function loadBridgeGeminiConfig() {
+    try {
+      if (window.AndroidBridge && typeof window.AndroidBridge.getGeminiApiKey === 'function') {
+        const nativeKey = window.AndroidBridge.getGeminiApiKey() || '';
+        const nativeModel =
+          typeof window.AndroidBridge.getGeminiModel === 'function'
+            ? window.AndroidBridge.getGeminiModel() || ''
+            : '';
+        if (nativeKey && !state.geminiApiKey) {
+          state.geminiApiKey = nativeKey;
+          localStorage.setItem('ai-todo-gemini-key', nativeKey);
+        }
+        if (nativeModel) {
+          state.geminiModel = nativeModel;
+          localStorage.setItem('ai-todo-gemini-model', nativeModel);
+        }
+      }
+    } catch {
+      // ignore bridge errors
+    }
+  }
+
+  function persistGeminiConfig(key, model) {
+    state.geminiApiKey = (key || '').trim();
+    state.geminiModel = (model || 'gemini-2.5-flash').trim();
+    if (state.geminiApiKey) {
+      localStorage.setItem('ai-todo-gemini-key', state.geminiApiKey);
+    } else {
+      localStorage.removeItem('ai-todo-gemini-key');
+    }
+    localStorage.setItem('ai-todo-gemini-model', state.geminiModel);
+    try {
+      if (window.AndroidBridge && typeof window.AndroidBridge.setGeminiConfig === 'function') {
+        window.AndroidBridge.setGeminiConfig(state.geminiApiKey, state.geminiModel);
+      }
+    } catch {
+      // ignore bridge errors
+    }
+  }
 
   function triggerHaptic() {
     try {
@@ -214,9 +268,17 @@
   }
 
   async function api(path, options = {}) {
+    const extraHeaders = {};
+    if (state.geminiApiKey) {
+      extraHeaders['x-gemini-api-key'] = state.geminiApiKey;
+    }
+    if (state.geminiModel) {
+      extraHeaders['x-gemini-model'] = state.geminiModel;
+    }
     const res = await fetch(path, {
       headers: {
         'Content-Type': 'application/json',
+        ...extraHeaders,
         ...(options.headers || {})
       },
       ...options
@@ -278,8 +340,53 @@
     });
   }
 
+  function setAiSetupFeedback(msg, type = 'info') {
+    if (!els.aiSetupFeedback) return;
+    if (!msg) {
+      els.aiSetupFeedback.textContent = '';
+      els.aiSetupFeedback.className = 'smart-status hidden';
+      return;
+    }
+    els.aiSetupFeedback.textContent = msg;
+    els.aiSetupFeedback.className = `smart-status ${type}`;
+  }
+
+  function openAiSetupModal() {
+    if (!els.aiSetupModal) return;
+    if (els.geminiKeyInput) {
+      els.geminiKeyInput.value = state.geminiApiKey || '';
+      els.geminiKeyInput.type = 'password';
+      const hint = state.health?.gemini?.keyHint;
+      els.geminiKeyInput.placeholder =
+        !state.geminiApiKey && hint ? `Server key active (${hint}) — paste to override` : 'AIza...';
+    }
+    if (els.geminiModelSelect) {
+      els.geminiModelSelect.value = state.geminiModel || 'gemini-2.5-flash';
+    }
+    if (els.clearGeminiKeyBtn) {
+      els.clearGeminiKeyBtn.classList.toggle('hidden', !state.geminiApiKey);
+    }
+    if (els.setupOllamaStatusText) {
+      const ol = state.health?.ollama;
+      els.setupOllamaStatusText.textContent = ol?.reachable && ol?.modelAvailable
+        ? `Ready offline (${ol.modelConfigured}).`
+        : 'Use local Ollama running on this device with no API key.';
+    }
+    setAiSetupFeedback('');
+    openModal(els.aiSetupModal);
+  }
+
+  function maybeShowFirstTimeSetup(healthData) {
+    if (localStorage.getItem('ai-todo-onboarded') === '1') return;
+    if (state.geminiApiKey || healthData?.gemini?.configured) {
+      localStorage.setItem('ai-todo-onboarded', '1');
+      return;
+    }
+    openAiSetupModal();
+  }
+
   // Health & AI provider status notice
-  async function checkHealth(showBannerOnIssue = true) {
+  async function checkHealth(showBannerOnIssue = true, isInitial = false) {
     syncProviderSwitchUI();
     els.healthBadge.className = 'health-pill health-checking';
     els.healthText.textContent = 'Checking AI…';
@@ -301,7 +408,7 @@
           if (showBannerOnIssue) {
             showOllamaAlert(
               'Gemini API key not set',
-              gm.error || 'Add GEMINI_API_KEY to .env (gitignored) or switch to Ollama.',
+              gm.error || 'Click AI Setup to sign in with Google and paste your Gemini key.',
               false
             );
           }
@@ -311,11 +418,12 @@
           if (showBannerOnIssue) {
             showOllamaAlert(
               'Gemini issue',
-              gm.error || 'Could not reach Gemini API. Check key or switch to Ollama.',
+              gm.error || 'Could not reach Gemini API. Check your key in AI Setup or switch to Ollama.',
               true
             );
           }
         }
+        if (isInitial) maybeShowFirstTimeSetup(data);
         return;
       }
 
@@ -329,7 +437,7 @@
         if (showBannerOnIssue) {
           showOllamaAlert(
             'Model not pulled',
-            ol.error || `Run "ollama pull ${ol.modelConfigured}" or add GEMINI_API_KEY in .env.`,
+            ol.error || `Run "ollama pull ${ol.modelConfigured}" or click AI Setup to pass a Gemini key.`,
             false
           );
         }
@@ -338,12 +446,13 @@
         els.healthText.textContent = 'AI Offline';
         if (showBannerOnIssue) {
           showOllamaAlert(
-            'Local AI offline',
-            ol.error || 'Start Ollama or add GEMINI_API_KEY to .env for Gemini AI.',
+            'AI not configured',
+            'Click AI Setup to sign in with Google for a Gemini key, or start Ollama.',
             true
           );
         }
       }
+      if (isInitial) maybeShowFirstTimeSetup(data);
     } catch (err) {
       els.healthBadge.className = 'health-pill health-offline';
       els.healthText.textContent = 'Server Offline';
@@ -1890,8 +1999,101 @@
 
   function bindEvents() {
     els.themeToggleBtn.addEventListener('click', toggleTheme);
-    els.healthBadge.addEventListener('click', () => checkHealth(true));
+    els.healthBadge.addEventListener('click', openAiSetupModal);
+    if (els.aiSetupBtn) els.aiSetupBtn.addEventListener('click', openAiSetupModal);
     els.dismissAlertBtn.addEventListener('click', () => els.ollamaAlert.classList.add('hidden'));
+
+    if (els.googleSignInKeyBtn) {
+      els.googleSignInKeyBtn.addEventListener('click', () => {
+        const url = 'https://aistudio.google.com/apikey';
+        if (window.AndroidBridge && typeof window.AndroidBridge.openExternalUrl === 'function') {
+          window.AndroidBridge.openExternalUrl(url);
+        } else {
+          window.open(url, '_blank', 'noopener,noreferrer');
+        }
+      });
+    }
+
+    if (els.toggleGeminiKeyVisBtn && els.geminiKeyInput) {
+      els.toggleGeminiKeyVisBtn.addEventListener('click', () => {
+        els.geminiKeyInput.type = els.geminiKeyInput.type === 'password' ? 'text' : 'password';
+      });
+    }
+
+    if (els.saveGeminiSetupBtn) {
+      els.saveGeminiSetupBtn.addEventListener('click', async () => {
+        const enteredKey = (els.geminiKeyInput?.value || '').trim();
+        const selectedModel = els.geminiModelSelect?.value || 'gemini-2.5-flash';
+        if (!enteredKey) {
+          setAiSetupFeedback('Please paste your Gemini API key first (or tap Sign in with Google above).', 'error');
+          return;
+        }
+        els.saveGeminiSetupBtn.disabled = true;
+        els.saveGeminiSetupBtn.textContent = 'Testing…';
+        setAiSetupFeedback('Verifying Gemini API key…');
+
+        const prevKey = state.geminiApiKey;
+        const prevModel = state.geminiModel;
+        state.geminiApiKey = enteredKey;
+        state.geminiModel = selectedModel;
+        try {
+          const health = await api('/api/health?provider=gemini');
+          if (health.gemini?.reachable && health.gemini?.modelAvailable) {
+            persistGeminiConfig(enteredKey, selectedModel);
+            state.provider = 'gemini';
+            localStorage.setItem('ai-todo-provider', 'gemini');
+            localStorage.setItem('ai-todo-onboarded', '1');
+            triggerHaptic();
+            spawnConfettiBurst(els.saveGeminiSetupBtn);
+            setAiSetupFeedback(`Connected to ${selectedModel}!`, 'success');
+            await checkHealth(false);
+            setTimeout(() => closeModal(els.aiSetupModal), 450);
+            showToast(`Gemini (${selectedModel}) enabled!`, 'success');
+          } else {
+            state.geminiApiKey = prevKey;
+            state.geminiModel = prevModel;
+            setAiSetupFeedback(health.gemini?.error || 'Could not verify Gemini key.', 'error');
+          }
+        } catch (err) {
+          state.geminiApiKey = prevKey;
+          state.geminiModel = prevModel;
+          setAiSetupFeedback(err.message, 'error');
+        } finally {
+          els.saveGeminiSetupBtn.disabled = false;
+          els.saveGeminiSetupBtn.textContent = 'Test & Save Gemini';
+        }
+      });
+    }
+
+    if (els.clearGeminiKeyBtn) {
+      els.clearGeminiKeyBtn.addEventListener('click', async () => {
+        persistGeminiConfig('', els.geminiModelSelect?.value || 'gemini-2.5-flash');
+        if (els.geminiKeyInput) els.geminiKeyInput.value = '';
+        els.clearGeminiKeyBtn.classList.add('hidden');
+        state.provider = 'auto';
+        localStorage.setItem('ai-todo-provider', 'auto');
+        setAiSetupFeedback('Saved Gemini key cleared.', 'info');
+        await checkHealth(false);
+      });
+    }
+
+    if (els.useOllamaSetupBtn) {
+      els.useOllamaSetupBtn.addEventListener('click', async () => {
+        state.provider = 'ollama';
+        localStorage.setItem('ai-todo-provider', 'ollama');
+        localStorage.setItem('ai-todo-onboarded', '1');
+        closeModal(els.aiSetupModal);
+        await checkHealth(true);
+        showToast('Switched AI provider to Local Ollama.', 'info');
+      });
+    }
+
+    if (els.skipAiSetupBtn) {
+      els.skipAiSetupBtn.addEventListener('click', () => {
+        localStorage.setItem('ai-todo-onboarded', '1');
+        closeModal(els.aiSetupModal);
+      });
+    }
 
     els.newTaskBtn.addEventListener('click', () => openTaskModal(null, 'todo'));
     document.querySelectorAll('.quick-col-add').forEach((btn) => {
@@ -2032,10 +2234,11 @@
   }
 
   // Bootstrap
+  loadBridgeGeminiConfig();
   initTheme();
   bindEvents();
   initVoiceInput();
   initDragAndDrop();
   loadTasks();
-  checkHealth(true);
+  checkHealth(true, true);
 })();

@@ -54,11 +54,20 @@ function handleRouteError(res, err) {
   });
 }
 
+function getGeminiOverrides(req) {
+  const apiKey = req.get('x-gemini-api-key');
+  const model = req.get('x-gemini-model');
+  return {
+    geminiKeyOverride: typeof apiKey === 'string' && apiKey.trim() ? apiKey.trim() : undefined,
+    geminiModelOverride: typeof model === 'string' && model.trim() ? model.trim() : undefined
+  };
+}
+
 // Health check (checks active AI provider, Gemini config/reachability, and Ollama)
 app.get('/api/health', async (req, res) => {
   try {
     const requestedProvider = typeof req.query.provider === 'string' ? req.query.provider : undefined;
-    const aiHealth = await aiRouter.checkHealth(requestedProvider);
+    const aiHealth = await aiRouter.checkHealth(requestedProvider, getGeminiOverrides(req));
     res.json({
       ok: true,
       server: 'running',
@@ -325,7 +334,8 @@ app.post('/api/ai/parse', async (req, res) => {
       system,
       prompt: `Parse this task: "${text}"`,
       schema,
-      provider: requestedProvider
+      provider: requestedProvider,
+      ...getGeminiOverrides(req)
     });
 
     const { parsed, error } = validateAiParsedTask(rawAi);
@@ -431,7 +441,8 @@ app.post('/api/ai/breakdown', async (req, res) => {
       system,
       prompt: userPrompt,
       schema,
-      provider: requestedProvider
+      provider: requestedProvider,
+      ...getGeminiOverrides(req)
     });
 
     const { subtasks, error } = validateAiBreakdown(rawAi);
@@ -516,7 +527,8 @@ app.post('/api/ai/plan', async (req, res) => {
       system,
       prompt: `Here are my tasks for today:\n${taskLines}`,
       schema,
-      provider: requestedProvider
+      provider: requestedProvider,
+      ...getGeminiOverrides(req)
     });
 
     const { result, error } = validateAiPlan(rawAi);
@@ -585,7 +597,8 @@ app.post('/api/ai/next', async (req, res) => {
       system,
       prompt: `Pick the best next task from:\n${lines}`,
       schema,
-      provider: requestedProvider
+      provider: requestedProvider,
+      ...getGeminiOverrides(req)
     });
 
     const { result, error } = validateAiNextTask(rawAi, validIds);
