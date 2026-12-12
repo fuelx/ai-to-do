@@ -1,0 +1,13 @@
+{
+  "name": "ai-todo",
+  "version": "1.0.0",
+  "description": "Local AI-powered Kanban To-Do web app built with Express, JSON storage, and Ollama",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "dependencies": {
+    "cors": "^2.8.5",
+    "express": "^4.21.2"
+  }
+}

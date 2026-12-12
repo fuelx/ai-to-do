@@ -1,0 +1,302 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>AI To-Do — Local Kanban &amp; Ollama Assistant</title>
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <header class="topbar">
+      <div class="brand">
+        <span class="brand-logo" aria-hidden="true">✓</span>
+        <div>
+          <h1>AI To-Do</h1>
+          <p class="brand-sub">Local Kanban + Ollama</p>
+        </div>
+      </div>
+
+      <div class="topbar-actions">
+        <button id="healthBadge" class="health-pill health-checking" type="button" title="Click to re-check Ollama status">
+          <span class="health-dot"></span>
+          <span id="healthText">Checking Ollama…</span>
+        </button>
+
+        <button id="dailyPlanBtn" class="btn btn-secondary" type="button">
+          <span aria-hidden="true">✨</span> Daily Plan
+        </button>
+
+        <button id="exportImportBtn" class="btn btn-secondary" type="button">
+          Export / Import
+        </button>
+
+        <button id="newTaskBtn" class="btn btn-primary" type="button">
+          + New Task
+        </button>
+
+        <button id="themeToggleBtn" class="btn btn-icon" type="button" aria-label="Toggle dark/light theme" title="Toggle theme">
+          <span id="themeIcon">🌙</span>
+        </button>
+      </div>
+    </header>
+
+    <div id="ollamaAlert" class="alert-banner hidden" role="status">
+      <div class="alert-content">
+        <strong id="ollamaAlertTitle">Ollama Notice</strong>
+        <span id="ollamaAlertMessage"></span>
+      </div>
+      <button id="dismissAlertBtn" class="btn btn-ghost btn-sm" type="button" aria-label="Dismiss alert">✕</button>
+    </div>
+
+    <section class="smart-add-card" aria-label="AI Smart Add">
+      <form id="smartAddForm" class="smart-add-form">
+        <div class="smart-input-wrap">
+          <span class="smart-sparkle" aria-hidden="true">✨</span>
+          <input
+            id="smartAddInput"
+            type="text"
+            maxlength="500"
+            placeholder='Smart add: e.g. "call mom tomorrow 5pm" or "finish lab report urgent #school"'
+            autocomplete="off"
+          />
+        </div>
+        <div class="smart-add-controls">
+          <label class="checkbox-inline" title="Automatically save after AI parses and validates the task">
+            <input id="smartAutoSave" type="checkbox" checked />
+            <span>Auto-save</span>
+          </label>
+          <button id="smartAddSubmit" class="btn btn-accent" type="submit">
+            Smart Add
+          </button>
+        </div>
+      </form>
+      <div id="smartStatus" class="smart-status hidden"></div>
+      <div id="smartPreview" class="smart-preview hidden"></div>
+    </section>
+
+    <section class="toolbar" aria-label="Search and filter tasks">
+      <div class="search-box">
+        <input
+          id="searchInput"
+          type="search"
+          placeholder="Search title, notes, tags, subtasks…"
+          aria-label="Search tasks"
+        />
+      </div>
+
+      <div class="filters-group">
+        <select id="filterStatus" aria-label="Filter by status">
+          <option value="all">Status: All</option>
+          <option value="todo">Todo</option>
+          <option value="doing">Doing</option>
+          <option value="done">Done</option>
+        </select>
+
+        <select id="filterPriority" aria-label="Filter by priority">
+          <option value="all">Priority: All</option>
+          <option value="high">High</option>
+          <option value="medium">Medium</option>
+          <option value="low">Low</option>
+        </select>
+
+        <select id="filterTag" aria-label="Filter by tag">
+          <option value="all">Tag: All</option>
+        </select>
+
+        <button id="clearFiltersBtn" class="btn btn-ghost btn-sm hidden" type="button">
+          Reset
+        </button>
+      </div>
+    </section>
+
+    <div class="board-meta">
+      <span id="taskSummary">0 tasks</span>
+      <span class="drag-hint">Drag cards between columns or use ← / → buttons</span>
+    </div>
+
+    <main id="kanbanBoard" class="kanban-board">
+      <section class="kanban-column" data-status="todo">
+        <header class="column-header">
+          <div class="column-title-wrap">
+            <span class="col-dot col-dot-todo"></span>
+            <h2>Todo</h2>
+            <span class="col-count" id="count-todo">0</span>
+          </div>
+          <button class="btn btn-ghost btn-sm quick-col-add" data-add-status="todo" type="button" title="Add to Todo">+</button>
+        </header>
+        <div class="column-list" id="col-todo" data-drop-status="todo"></div>
+      </section>
+
+      <section class="kanban-column" data-status="doing">
+        <header class="column-header">
+          <div class="column-title-wrap">
+            <span class="col-dot col-dot-doing"></span>
+            <h2>Doing</h2>
+            <span class="col-count" id="count-doing">0</span>
+          </div>
+          <button class="btn btn-ghost btn-sm quick-col-add" data-add-status="doing" type="button" title="Add to Doing">+</button>
+        </header>
+        <div class="column-list" id="col-doing" data-drop-status="doing"></div>
+      </section>
+
+      <section class="kanban-column" data-status="done">
+        <header class="column-header">
+          <div class="column-title-wrap">
+            <span class="col-dot col-dot-done"></span>
+            <h2>Done</h2>
+            <span class="col-count" id="count-done">0</span>
+          </div>
+          <button class="btn btn-ghost btn-sm quick-col-add" data-add-status="done" type="button" title="Add to Done">+</button>
+        </header>
+        <div class="column-list" id="col-done" data-drop-status="done"></div>
+      </section>
+    </main>
+  </div>
+
+  <!-- Add / Edit Task Modal -->
+  <div id="taskModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="taskModalTitle">
+    <div class="modal-card">
+      <header class="modal-header">
+        <h3 id="taskModalTitle">New Task</h3>
+        <button class="btn btn-ghost btn-sm" data-close-modal="taskModal" type="button" aria-label="Close">✕</button>
+      </header>
+      <form id="taskForm" class="modal-body">
+        <input type="hidden" id="taskIdField" />
+
+        <div class="field">
+          <label for="taskTitleField">Title *</label>
+          <input id="taskTitleField" type="text" maxlength="200" required placeholder="What needs to get done?" />
+        </div>
+
+        <div class="field">
+          <label for="taskDescField">Notes</label>
+          <textarea id="taskDescField" rows="3" maxlength="2000" placeholder="Optional details, links, context…"></textarea>
+        </div>
+
+        <div class="field-row">
+          <div class="field">
+            <label for="taskStatusField">Status</label>
+            <select id="taskStatusField">
+              <option value="todo">Todo</option>
+              <option value="doing">Doing</option>
+              <option value="done">Done</option>
+            </select>
+          </div>
+
+          <div class="field">
+            <label for="taskPriorityField">Priority</label>
+            <select id="taskPriorityField">
+              <option value="low">Low</option>
+              <option value="medium" selected>Medium</option>
+              <option value="high">High</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="field-row">
+          <div class="field">
+            <label for="taskDueDateField">Due Date</label>
+            <input id="taskDueDateField" type="date" />
+          </div>
+          <div class="field">
+            <label for="taskDueTimeField">Due Time (optional)</label>
+            <input id="taskDueTimeField" type="time" />
+          </div>
+        </div>
+
+        <div class="field">
+          <label for="taskTagsField">Tags (comma-separated)</label>
+          <input id="taskTagsField" type="text" placeholder="work, personal, urgent" />
+        </div>
+
+        <div class="field">
+          <label>Subtasks</label>
+          <div id="modalSubtasksList" class="modal-subtasks-list"></div>
+          <div class="subtask-add-row">
+            <input id="newSubtaskInput" type="text" placeholder="Add a subtask…" maxlength="200" />
+            <button id="addSubtaskBtn" class="btn btn-secondary btn-sm" type="button">Add</button>
+          </div>
+        </div>
+
+        <footer class="modal-footer">
+          <button class="btn btn-ghost" data-close-modal="taskModal" type="button">Cancel</button>
+          <button class="btn btn-primary" type="submit">Save Task</button>
+        </footer>
+      </form>
+    </div>
+  </div>
+
+  <!-- Daily Plan Modal -->
+  <div id="planModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="planModalTitle">
+    <div class="modal-card">
+      <header class="modal-header">
+        <h3 id="planModalTitle">✨ Daily Plan</h3>
+        <button class="btn btn-ghost btn-sm" data-close-modal="planModal" type="button" aria-label="Close">✕</button>
+      </header>
+      <div class="modal-body">
+        <div id="planBody" class="plan-body">
+          <p class="muted">Click Generate to summarize today's tasks with Ollama.</p>
+        </div>
+      </div>
+      <footer class="modal-footer">
+        <button id="copyPlanBtn" class="btn btn-secondary hidden" type="button">Copy Plan</button>
+        <button id="regeneratePlanBtn" class="btn btn-primary" type="button">Regenerate</button>
+      </footer>
+    </div>
+  </div>
+
+  <!-- Export / Import Modal -->
+  <div id="ioModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="ioModalTitle">
+    <div class="modal-card">
+      <header class="modal-header">
+        <h3 id="ioModalTitle">Export &amp; Import Tasks</h3>
+        <button class="btn btn-ghost btn-sm" data-close-modal="ioModal" type="button" aria-label="Close">✕</button>
+      </header>
+      <div class="modal-body">
+        <div class="io-section">
+          <h4>Export</h4>
+          <p class="muted small">Download all tasks as structured JSON or readable plain text.</p>
+          <div class="io-btn-row">
+            <button id="exportJsonBtn" class="btn btn-secondary" type="button">Download .json</button>
+            <button id="exportTxtBtn" class="btn btn-secondary" type="button">Download .txt</button>
+          </div>
+        </div>
+
+        <hr class="divider" />
+
+        <div class="io-section">
+          <h4>Import (.json or .txt)</h4>
+          <p class="muted small">
+            Supports exported JSON arrays or plain text lines (e.g. <code>- [ ] Buy milk #errands !high @2026-12-14</code>).
+          </p>
+          <div class="field">
+            <label for="importFileInput">Choose file</label>
+            <input id="importFileInput" type="file" accept=".json,.txt,application/json,text/plain" />
+          </div>
+          <div class="field">
+            <label for="importModeSelect">Import Mode</label>
+            <select id="importModeSelect">
+              <option value="merge">Merge with existing tasks</option>
+              <option value="replace">Replace all existing tasks</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="importTextPreview">Or paste JSON / TXT content</label>
+            <textarea id="importTextPreview" rows="5" placeholder="- [ ] Call dentist&#10;- [x] Pay rent"></textarea>
+          </div>
+          <div id="importFeedback" class="smart-status hidden"></div>
+        </div>
+      </div>
+      <footer class="modal-footer">
+        <button class="btn btn-ghost" data-close-modal="ioModal" type="button">Close</button>
+        <button id="runImportBtn" class="btn btn-primary" type="button">Import Tasks</button>
+      </footer>
+    </div>
+  </div>
+
+  <div id="toastContainer" class="toast-container" aria-live="polite"></div>
+
+  <script src="/app.js"></script>
+</body>
+</html>
