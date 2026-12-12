@@ -1,15 +1,20 @@
 package com.local.aitodo;
 
 import android.Manifest;
+import android.animation.ArgbEvaluator;
+import android.animation.ValueAnimator;
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.ContentValues;
 import android.content.Intent;
 import android.content.pm.PackageManager;
+import android.graphics.Color;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Environment;
+import android.os.VibrationEffect;
+import android.os.Vibrator;
 import android.provider.MediaStore;
 import android.view.MotionEvent;
 import android.view.View;
@@ -40,9 +45,13 @@ public class MainActivity extends Activity {
 
     private WebView webView;
     private ProgressBar progressBar;
+    private LinearLayout rootLayout;
+    private LinearLayout topBar;
+    private TextView topTitle;
     private LinearLayout offlineOverlay;
     private TextView offlineDetails;
     private ValueCallback<Uri[]> filePathCallback;
+    private boolean currentDarkTheme = true;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -55,6 +64,9 @@ public class MainActivity extends Activity {
 
         webView = findViewById(R.id.webView);
         progressBar = findViewById(R.id.progressBar);
+        rootLayout = findViewById(R.id.rootLayout);
+        topBar = findViewById(R.id.topBar);
+        topTitle = findViewById(R.id.topTitle);
         offlineOverlay = findViewById(R.id.offlineOverlay);
         offlineDetails = findViewById(R.id.offlineDetails);
 
@@ -348,6 +360,59 @@ public class MainActivity extends Activity {
         public void checkNotificationsNow() {
             Executors.newSingleThreadExecutor().execute(() ->
                     TaskPoller.checkAndNotify(getApplicationContext(), false));
+        }
+
+        @JavascriptInterface
+        public void haptic() {
+            try {
+                Vibrator v = (Vibrator) getSystemService(VIBRATOR_SERVICE);
+                if (v != null && v.hasVibrator()) {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                        v.vibrate(VibrationEffect.createOneShot(18, VibrationEffect.DEFAULT_AMPLITUDE));
+                    } else {
+                        v.vibrate(18);
+                    }
+                }
+            } catch (Exception ignored) {}
+        }
+
+        @JavascriptInterface
+        public void syncTheme(boolean isDark) {
+            runOnUiThread(() -> {
+                if (currentDarkTheme == isDark || rootLayout == null || topBar == null) return;
+                currentDarkTheme = isDark;
+                int fromBg = isDark ? Color.parseColor("#F4F6FB") : Color.parseColor("#0E131F");
+                int toBg = isDark ? Color.parseColor("#0E131F") : Color.parseColor("#F4F6FB");
+                int fromBar = isDark ? Color.parseColor("#FFFFFF") : Color.parseColor("#161E2E");
+                int toBar = isDark ? Color.parseColor("#161E2E") : Color.parseColor("#FFFFFF");
+                int fromTxt = isDark ? Color.parseColor("#182030") : Color.parseColor("#EDF2FF");
+                int toTxt = isDark ? Color.parseColor("#EDF2FF") : Color.parseColor("#182030");
+
+                ValueAnimator anim = ValueAnimator.ofFloat(0f, 1f);
+                anim.setDuration(240);
+                ArgbEvaluator eval = new ArgbEvaluator();
+                anim.addUpdateListener(a -> {
+                    float f = (float) a.getAnimatedValue();
+                    rootLayout.setBackgroundColor((int) eval.evaluate(f, fromBg, toBg));
+                    topBar.setBackgroundColor((int) eval.evaluate(f, fromBar, toBar));
+                    if (topTitle != null) {
+                        topTitle.setTextColor((int) eval.evaluate(f, fromTxt, toTxt));
+                    }
+                });
+                anim.start();
+            });
+        }
+
+        @JavascriptInterface
+        public void notifyTimerDone(String taskTitle) {
+            String clean = (taskTitle == null || taskTitle.trim().isEmpty()) ? "Focus session" : taskTitle.trim();
+            NotificationHelper.postTaskAlert(
+                    MainActivity.this,
+                    9004,
+                    "Focus Session Complete",
+                    "25-minute timer finished for: " + clean,
+                    NotificationHelper.CHANNEL_DUE
+            );
         }
     }
 }

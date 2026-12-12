@@ -2,6 +2,54 @@ const crypto = require('crypto');
 
 const VALID_STATUSES = new Set(['todo', 'doing', 'done']);
 const VALID_PRIORITIES = new Set(['low', 'medium', 'high']);
+const VALID_RECURRENCES = new Set(['daily', 'weekly', 'monthly']);
+
+function normalizeRecurrence(value) {
+  if (value === null || value === undefined || value === '') return null;
+  if (typeof value !== 'string') return null;
+  const v = value.trim().toLowerCase();
+  if (!v || v === 'none' || v === 'null') return null;
+  if (VALID_RECURRENCES.has(v)) return v;
+  if (v === 'day' || v === 'every day' || v === 'everyday') return 'daily';
+  if (v === 'week' || v === 'every week') return 'weekly';
+  if (v === 'month' || v === 'every month') return 'monthly';
+  return null;
+}
+
+function computeNextDueDate(dueStr, recurrence) {
+  const rec = normalizeRecurrence(recurrence);
+  if (!rec) return null;
+
+  let baseDate;
+  let timePart = '';
+  if (typeof dueStr === 'string' && dueStr.trim()) {
+    const datePart = dueStr.slice(0, 10);
+    timePart = dueStr.length > 10 ? dueStr.slice(11, 16) : '';
+    const [y, m, d] = datePart.split('-').map(Number);
+    baseDate = new Date(y, m - 1, d);
+  } else {
+    const now = new Date();
+    baseDate = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  }
+
+  if (Number.isNaN(baseDate.getTime())) return null;
+
+  if (rec === 'daily') {
+    baseDate.setDate(baseDate.getDate() + 1);
+  } else if (rec === 'weekly') {
+    baseDate.setDate(baseDate.getDate() + 7);
+  } else if (rec === 'monthly') {
+    const origDay = baseDate.getDate();
+    baseDate.setMonth(baseDate.getMonth() + 1);
+    if (baseDate.getDate() !== origDay) {
+      baseDate.setDate(0);
+    }
+  }
+
+  const pad = (n) => String(n).padStart(2, '0');
+  const nextDate = `${baseDate.getFullYear()}-${pad(baseDate.getMonth() + 1)}-${pad(baseDate.getDate())}`;
+  return timePart ? `${nextDate}T${timePart}` : nextDate;
+}
 
 function normalizePriority(value, fallback = 'medium') {
   if (typeof value !== 'string') return fallback;
@@ -130,6 +178,11 @@ function validateNewTask(input) {
     return { error: 'Invalid due date format. Use YYYY-MM-DD or YYYY-MM-DDTHH:mm.' };
   }
 
+  const recurrence = normalizeRecurrence(input.recurrence);
+  if (input.recurrence !== undefined && input.recurrence !== null && input.recurrence !== '' && input.recurrence !== 'none' && recurrence === null) {
+    return { error: 'Invalid recurrence. Must be one of: daily, weekly, monthly.' };
+  }
+
   const now = new Date().toISOString();
   const task = {
     id: typeof input.id === 'string' && input.id.trim() ? input.id.trim() : crypto.randomUUID(),
@@ -138,6 +191,7 @@ function validateNewTask(input) {
     status,
     priority,
     due,
+    recurrence,
     tags: normalizeTags(input.tags),
     subtasks: normalizeSubtasks(input.subtasks),
     createdAt: typeof input.createdAt === 'string' ? input.createdAt : now,
@@ -196,6 +250,14 @@ function validateTaskUpdate(existing, patch) {
     updated.due = due;
   }
 
+  if (patch.recurrence !== undefined) {
+    const rec = normalizeRecurrence(patch.recurrence);
+    if (patch.recurrence !== null && patch.recurrence !== '' && patch.recurrence !== 'none' && rec === null) {
+      return { error: 'Invalid recurrence. Must be one of: daily, weekly, monthly.' };
+    }
+    updated.recurrence = rec;
+  }
+
   if (patch.tags !== undefined) {
     updated.tags = normalizeTags(patch.tags);
   }
@@ -223,6 +285,7 @@ function validateAiParsedTask(rawObj) {
 
   const priority = normalizePriority(rawObj.priority, 'medium');
   const due = normalizeDueDate(rawObj.due);
+  const recurrence = normalizeRecurrence(rawObj.recurrence);
   const tags = normalizeTags(rawObj.tags);
   const description =
     typeof rawObj.description === 'string' ? rawObj.description.trim().slice(0, 500) : '';
@@ -232,6 +295,7 @@ function validateAiParsedTask(rawObj) {
       title,
       due,
       priority,
+      recurrence,
       tags,
       description
     }
@@ -306,16 +370,39 @@ function validateAiPlan(rawObj) {
   };
 }
 
+function validateAiNextTask(rawObj, validTaskIds) {
+  if (!rawObj || typeof rawObj !== 'object' || Array.isArray(rawObj)) {
+    return { error: 'AI next-task output is not a JSON object.' };
+  }
+
+  const taskId = typeof rawObj.taskId === 'string' ? rawObj.taskId.trim() : '';
+  if (!taskId || (validTaskIds && !validTaskIds.has(taskId))) {
+    return { error: 'AI did not select a valid open task ID.' };
+  }
+
+  const reason = typeof rawObj.reason === 'string' ? rawObj.reason.trim().slice(0, 400) : '';
+  return {
+    result: {
+      taskId,
+      reason: reason || 'Best next task based on priority and due date.'
+    }
+  };
+}
+
 module.exports = {
   VALID_STATUSES,
   VALID_PRIORITIES,
+  VALID_RECURRENCES,
   normalizePriority,
   normalizeStatus,
   normalizeDueDate,
+  normalizeRecurrence,
+  computeNextDueDate,
   normalizeTags,
   validateNewTask,
   validateTaskUpdate,
   validateAiParsedTask,
   validateAiBreakdown,
-  validateAiPlan
+  validateAiPlan,
+  validateAiNextTask
 };

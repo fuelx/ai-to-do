@@ -1,7 +1,16 @@
 node_modules/
 *.log
+*.pid
+.env
+.env.*
+!.env.example
+config.local.json
+*.key
+*.pem
 tasks.json
 tasks.json.tmp
+archive.json
+archive.json.tmp
 android-app/build/
 *.apk
 *.keystore

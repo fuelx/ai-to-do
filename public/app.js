@@ -5,20 +5,36 @@
       q: '',
       status: 'all',
       priority: 'all',
-      tag: 'all'
+      tag: 'all',
+      quick: 'all',
+      sort: 'newest'
     },
+    provider: localStorage.getItem('ai-todo-provider') || 'auto',
     health: null,
     modalSubtasks: [],
     draggedTaskId: null,
     lastPlanText: '',
     hasRenderedOnce: false,
     highlightTaskId: null,
-    previousCounts: { todo: 0, doing: 0, done: 0 }
+    spotlightTaskId: null,
+    offlineMode: false,
+    previousCounts: { todo: 0, doing: 0, done: 0 },
+    focusTimer: {
+      taskId: null,
+      totalSec: 25 * 60,
+      remainingSec: 25 * 60,
+      running: false,
+      intervalId: null
+    }
   };
 
   const els = {
     healthBadge: document.getElementById('healthBadge'),
     healthText: document.getElementById('healthText'),
+    providerSwitch: document.getElementById('providerSwitch'),
+    nextTaskBtn: document.getElementById('nextTaskBtn'),
+    archiveModalBtn: document.getElementById('archiveModalBtn'),
+    archiveDoneBtn: document.getElementById('archiveDoneBtn'),
     ollamaAlert: document.getElementById('ollamaAlert'),
     ollamaAlertTitle: document.getElementById('ollamaAlertTitle'),
     ollamaAlertMessage: document.getElementById('ollamaAlertMessage'),
@@ -28,17 +44,32 @@
     newTaskBtn: document.getElementById('newTaskBtn'),
     dailyPlanBtn: document.getElementById('dailyPlanBtn'),
     exportImportBtn: document.getElementById('exportImportBtn'),
+    progressRingFill: document.getElementById('progressRingFill'),
+    progressRingText: document.getElementById('progressRingText'),
+    statOpen: document.getElementById('statOpen'),
+    statToday: document.getElementById('statToday'),
+    statOverdueWrap: document.getElementById('statOverdueWrap'),
+    statOverdue: document.getElementById('statOverdue'),
+    statDone: document.getElementById('statDone'),
+    quickChips: document.getElementById('quickChips'),
     smartAddCard: document.querySelector('.smart-add-card'),
     smartAddForm: document.getElementById('smartAddForm'),
     smartAddInput: document.getElementById('smartAddInput'),
+    voiceAddBtn: document.getElementById('voiceAddBtn'),
     smartAutoSave: document.getElementById('smartAutoSave'),
     smartAddSubmit: document.getElementById('smartAddSubmit'),
     smartStatus: document.getElementById('smartStatus'),
     smartPreview: document.getElementById('smartPreview'),
+    nextSpotlight: document.getElementById('nextSpotlight'),
+    nextSpotlightTitle: document.getElementById('nextSpotlightTitle'),
+    nextSpotlightReason: document.getElementById('nextSpotlightReason'),
+    nextSpotlightStartBtn: document.getElementById('nextSpotlightStartBtn'),
+    nextSpotlightDismissBtn: document.getElementById('nextSpotlightDismissBtn'),
     searchInput: document.getElementById('searchInput'),
     filterStatus: document.getElementById('filterStatus'),
     filterPriority: document.getElementById('filterPriority'),
     filterTag: document.getElementById('filterTag'),
+    sortSelect: document.getElementById('sortSelect'),
     clearFiltersBtn: document.getElementById('clearFiltersBtn'),
     taskSummary: document.getElementById('taskSummary'),
     columns: {
@@ -61,6 +92,7 @@
     taskPriorityField: document.getElementById('taskPriorityField'),
     taskDueDateField: document.getElementById('taskDueDateField'),
     taskDueTimeField: document.getElementById('taskDueTimeField'),
+    taskRecurrenceField: document.getElementById('taskRecurrenceField'),
     taskTagsField: document.getElementById('taskTagsField'),
     modalSubtasksList: document.getElementById('modalSubtasksList'),
     newSubtaskInput: document.getElementById('newSubtaskInput'),
@@ -77,18 +109,76 @@
     importTextPreview: document.getElementById('importTextPreview'),
     importFeedback: document.getElementById('importFeedback'),
     runImportBtn: document.getElementById('runImportBtn'),
+    archiveModal: document.getElementById('archiveModal'),
+    archiveList: document.getElementById('archiveList'),
     toastContainer: document.getElementById('toastContainer')
   };
 
-  function showToast(message, type = 'info') {
+  function triggerHaptic() {
+    try {
+      if (window.AndroidBridge && typeof window.AndroidBridge.haptic === 'function') {
+        window.AndroidBridge.haptic();
+      } else if (navigator.vibrate) {
+        navigator.vibrate(14);
+      }
+    } catch {
+      // ignore haptic errors
+    }
+  }
+
+  function cacheTasksLocally(tasks) {
+    try {
+      localStorage.setItem('ai-todo-cache', JSON.stringify(tasks));
+    } catch {
+      // ignore storage quota errors
+    }
+  }
+
+  function readCachedTasks() {
+    try {
+      const raw = localStorage.getItem('ai-todo-cache');
+      const parsed = raw ? JSON.parse(raw) : null;
+      return Array.isArray(parsed) ? parsed : [];
+    } catch {
+      return [];
+    }
+  }
+
+  function showToast(message, type = 'info', onUndo = null) {
     const toast = document.createElement('div');
     toast.className = `toast toast-${type}`;
-    toast.textContent = message;
-    els.toastContainer.appendChild(toast);
-    setTimeout(() => {
+
+    const row = document.createElement('div');
+    row.className = 'toast-row';
+    const msgEl = document.createElement('span');
+    msgEl.textContent = message;
+    row.appendChild(msgEl);
+
+    let dismissed = false;
+    const dismiss = () => {
+      if (dismissed) return;
+      dismissed = true;
       toast.classList.add('toast-leaving');
       setTimeout(() => toast.remove(), 220);
-    }, 3200);
+    };
+
+    if (typeof onUndo === 'function') {
+      const undoBtn = document.createElement('button');
+      undoBtn.type = 'button';
+      undoBtn.className = 'toast-undo-btn';
+      undoBtn.textContent = 'Undo';
+      undoBtn.addEventListener('click', async () => {
+        undoBtn.disabled = true;
+        triggerHaptic();
+        await onUndo();
+        dismiss();
+      });
+      row.appendChild(undoBtn);
+    }
+
+    toast.appendChild(row);
+    els.toastContainer.appendChild(toast);
+    setTimeout(dismiss, onUndo ? 4800 : 3200);
   }
 
   function spawnConfettiBurst(anchorEl) {
@@ -162,6 +252,13 @@
     document.documentElement.setAttribute('data-theme', theme);
     els.themeIcon.textContent = theme === 'dark' ? '☀️' : '🌙';
     localStorage.setItem('ai-todo-theme', theme);
+    try {
+      if (window.AndroidBridge && typeof window.AndroidBridge.syncTheme === 'function') {
+        window.AndroidBridge.syncTheme(theme === 'dark');
+      }
+    } catch {
+      // ignore bridge errors
+    }
   }
 
   function toggleTheme() {
@@ -173,14 +270,54 @@
     applyTheme(current === 'dark' ? 'light' : 'dark');
   }
 
-  // Health & Ollama notice
+  function syncProviderSwitchUI() {
+    if (!els.providerSwitch) return;
+    els.providerSwitch.dataset.active = state.provider;
+    els.providerSwitch.querySelectorAll('.provider-opt').forEach((btn) => {
+      btn.classList.toggle('active', btn.dataset.provider === state.provider);
+    });
+  }
+
+  // Health & AI provider status notice
   async function checkHealth(showBannerOnIssue = true) {
+    syncProviderSwitchUI();
     els.healthBadge.className = 'health-pill health-checking';
-    els.healthText.textContent = 'Checking Ollama…';
+    els.healthText.textContent = 'Checking AI…';
     try {
-      const data = await api('/api/health');
+      const data = await api(`/api/health?provider=${encodeURIComponent(state.provider)}`);
       state.health = data;
+      const active = data.activeProvider || 'ollama';
+      const gm = data.gemini || {};
       const ol = data.ollama || {};
+
+      if (active === 'gemini') {
+        if (gm.reachable && gm.modelAvailable) {
+          els.healthBadge.className = 'health-pill health-ok';
+          els.healthText.textContent = `Gemini: ${gm.modelConfigured}`;
+          els.ollamaAlert.classList.add('hidden');
+        } else if (!gm.configured) {
+          els.healthBadge.className = 'health-pill health-warn';
+          els.healthText.textContent = 'Gemini: Key missing';
+          if (showBannerOnIssue) {
+            showOllamaAlert(
+              'Gemini API key not set',
+              gm.error || 'Add GEMINI_API_KEY to .env (gitignored) or switch to Ollama.',
+              false
+            );
+          }
+        } else {
+          els.healthBadge.className = 'health-pill health-offline';
+          els.healthText.textContent = 'Gemini Offline';
+          if (showBannerOnIssue) {
+            showOllamaAlert(
+              'Gemini issue',
+              gm.error || 'Could not reach Gemini API. Check key or switch to Ollama.',
+              true
+            );
+          }
+        }
+        return;
+      }
 
       if (ol.reachable && ol.modelAvailable) {
         els.healthBadge.className = 'health-pill health-ok';
@@ -192,26 +329,26 @@
         if (showBannerOnIssue) {
           showOllamaAlert(
             'Model not pulled',
-            ol.error || `Run "ollama pull ${ol.modelConfigured}" to enable AI features.`,
+            ol.error || `Run "ollama pull ${ol.modelConfigured}" or add GEMINI_API_KEY in .env.`,
             false
           );
         }
       } else {
         els.healthBadge.className = 'health-pill health-offline';
-        els.healthText.textContent = 'Ollama Offline';
+        els.healthText.textContent = 'AI Offline';
         if (showBannerOnIssue) {
           showOllamaAlert(
-            'Ollama is offline',
-            ol.error || 'Start Ollama with "ollama serve". Manual To-Do features still work.',
+            'Local AI offline',
+            ol.error || 'Start Ollama or add GEMINI_API_KEY to .env for Gemini AI.',
             true
           );
         }
       }
     } catch (err) {
       els.healthBadge.className = 'health-pill health-offline';
-      els.healthText.textContent = 'Server Error';
+      els.healthText.textContent = 'Server Offline';
       if (showBannerOnIssue) {
-        showOllamaAlert('Health check failed', err.message, true);
+        showOllamaAlert('Server unreachable', err.message, true);
       }
     }
   }
@@ -227,10 +364,25 @@
   async function loadTasks() {
     try {
       state.tasks = await api('/api/tasks');
+      state.offlineMode = false;
+      cacheTasksLocally(state.tasks);
       populateTagFilter();
       renderBoard();
     } catch (err) {
-      showToast(`Failed to load tasks: ${err.message}`, 'error');
+      const cached = readCachedTasks();
+      if (cached.length > 0) {
+        state.tasks = cached;
+        state.offlineMode = true;
+        populateTagFilter();
+        renderBoard();
+        showOllamaAlert(
+          'Offline cache mode',
+          'Showing cached tasks because the server is unreachable.',
+          false
+        );
+      } else {
+        showToast(`Failed to load tasks: ${err.message}`, 'error');
+      }
     }
   }
 
@@ -257,13 +409,25 @@
   }
 
   function getFilteredTasks() {
-    const { q, status, priority, tag } = state.filters;
+    const { q, status, priority, tag, quick, sort } = state.filters;
     const needle = q.trim().toLowerCase();
+    const today = getTodayDateString();
 
-    return state.tasks.filter((task) => {
+    const filtered = state.tasks.filter((task) => {
       if (status !== 'all' && task.status !== status) return false;
       if (priority !== 'all' && task.priority !== priority) return false;
       if (tag !== 'all' && !(task.tags || []).includes(tag)) return false;
+
+      if (quick === 'today') {
+        const datePart = task.due ? task.due.slice(0, 10) : '';
+        if (datePart !== today || task.status === 'done') return false;
+      } else if (quick === 'overdue') {
+        const datePart = task.due ? task.due.slice(0, 10) : '';
+        if (!datePart || datePart >= today || task.status === 'done') return false;
+      } else if (quick === 'high') {
+        if (task.priority !== 'high' || task.status === 'done') return false;
+      }
+
       if (needle) {
         const hay = [
           task.title,
@@ -277,6 +441,54 @@
       }
       return true;
     });
+
+    if (sort === 'priority') {
+      const rank = { high: 0, medium: 1, low: 2 };
+      filtered.sort((a, b) => (rank[a.priority] ?? 1) - (rank[b.priority] ?? 1));
+    } else if (sort === 'due') {
+      filtered.sort((a, b) => {
+        if (!a.due && !b.due) return 0;
+        if (!a.due) return 1;
+        if (!b.due) return -1;
+        return a.due.localeCompare(b.due);
+      });
+    }
+
+    return filtered;
+  }
+
+  function updateStatsStrip() {
+    const today = getTodayDateString();
+    const total = state.tasks.length;
+    let done = 0;
+    let open = 0;
+    let dueToday = 0;
+    let overdue = 0;
+
+    for (const t of state.tasks) {
+      if (t.status === 'done') {
+        done += 1;
+      } else {
+        open += 1;
+        if (t.due) {
+          const d = t.due.slice(0, 10);
+          if (d === today) dueToday += 1;
+          else if (d < today) overdue += 1;
+        }
+      }
+    }
+
+    const pct = total > 0 ? Math.round((done / total) * 100) : 0;
+    const circumference = 113.1;
+    if (els.progressRingFill) {
+      els.progressRingFill.style.strokeDashoffset = String(circumference * (1 - pct / 100));
+    }
+    if (els.progressRingText) els.progressRingText.textContent = `${pct}%`;
+    if (els.statOpen) els.statOpen.textContent = String(open);
+    if (els.statToday) els.statToday.textContent = String(dueToday);
+    if (els.statDone) els.statDone.textContent = String(done);
+    if (els.statOverdue) els.statOverdue.textContent = String(overdue);
+    if (els.statOverdueWrap) els.statOverdueWrap.classList.toggle('hidden', overdue === 0);
   }
 
   function getTodayDateString() {
@@ -300,6 +512,8 @@
   }
 
   function renderBoard() {
+    updateStatsStrip();
+
     const firstRects = new Map();
     if (state.hasRenderedOnce) {
       document.querySelectorAll('.task-card[data-task-id]').forEach((el) => {
@@ -312,7 +526,8 @@
       state.filters.q ||
       state.filters.status !== 'all' ||
       state.filters.priority !== 'all' ||
-      state.filters.tag !== 'all';
+      state.filters.tag !== 'all' ||
+      state.filters.quick !== 'all';
 
     els.clearFiltersBtn.classList.toggle('hidden', !activeFilter);
     els.taskSummary.textContent = activeFilter
@@ -357,14 +572,14 @@
       }
 
       for (const task of items) {
-        const card = buildTaskCard(task, cardIdx);
+        const { wrap, card } = buildTaskCard(task, cardIdx);
         cardIdx += 1;
-        listEl.appendChild(card);
+        listEl.appendChild(wrap);
         newCards.push(card);
       }
     }
 
-    // FLIP transition for moved cards
+    // FLIP transition for moved/sorted cards
     if (firstRects.size > 0) {
       const movedCards = [];
       for (const card of newCards) {
@@ -394,7 +609,24 @@
     state.highlightTaskId = null;
   }
 
+  function formatTimerClock(sec) {
+    const m = Math.floor(sec / 60);
+    const s = sec % 60;
+    return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+  }
+
   function buildTaskCard(task, staggerIndex = 0) {
+    const wrap = document.createElement('div');
+    wrap.className = 'swipe-wrap';
+
+    const hintBg = document.createElement('div');
+    hintBg.className = 'swipe-hint-bg';
+    const hintLeft = document.createElement('span');
+    const hintRight = document.createElement('span');
+    hintBg.appendChild(hintLeft);
+    hintBg.appendChild(hintRight);
+    wrap.appendChild(hintBg);
+
     const card = document.createElement('article');
     const prioClass = `prio-${task.priority || 'medium'}`;
     let animClass = '';
@@ -404,9 +636,83 @@
     } else if (task.id === state.highlightTaskId) {
       animClass = ' is-new';
     }
-    card.className = `task-card ${prioClass}${task.status === 'done' ? ' is-done' : ''}${animClass}`;
+    const isSpotlight = state.spotlightTaskId === task.id ? ' is-spotlight' : '';
+    const isFocusing = state.focusTimer.taskId === task.id ? ' is-focusing' : '';
+    card.className = `task-card ${prioClass}${task.status === 'done' ? ' is-done' : ''}${animClass}${isSpotlight}${isFocusing}`;
     card.draggable = true;
     card.dataset.taskId = task.id;
+
+    // Touch swipe gesture for mobile
+    const order = ['todo', 'doing', 'done'];
+    const statusIdx = order.indexOf(task.status);
+    let touchStartX = 0;
+    let touchStartY = 0;
+    let swiping = false;
+    let swipeDx = 0;
+
+    card.addEventListener('touchstart', (e) => {
+      if (e.touches.length !== 1 || e.target.closest('button, input, label, select')) return;
+      touchStartX = e.touches[0].clientX;
+      touchStartY = e.touches[0].clientY;
+      swiping = false;
+      swipeDx = 0;
+    }, { passive: true });
+
+    card.addEventListener('touchmove', (e) => {
+      if (!touchStartX && !touchStartY) return;
+      const dx = e.touches[0].clientX - touchStartX;
+      const dy = e.touches[0].clientY - touchStartY;
+      if (!swiping) {
+        if (Math.abs(dx) > 14 && Math.abs(dx) > Math.abs(dy) * 1.25) {
+          swiping = true;
+          card.style.transition = 'none';
+        } else if (Math.abs(dy) > 14) {
+          touchStartX = 0;
+          touchStartY = 0;
+          return;
+        }
+      }
+      if (swiping) {
+        const canRight = statusIdx < order.length - 1;
+        const canLeft = statusIdx > 0;
+        if ((dx > 0 && !canRight) || (dx < 0 && !canLeft)) {
+          swipeDx = dx * 0.22;
+        } else {
+          swipeDx = Math.max(-130, Math.min(130, dx));
+        }
+        card.style.transform = `translateX(${swipeDx}px)`;
+        wrap.classList.toggle('swiping-right', swipeDx > 24 && canRight);
+        wrap.classList.toggle('swiping-left', swipeDx < -24 && canLeft);
+        hintLeft.textContent = canRight ? `→ ${order[statusIdx + 1].toUpperCase()}` : '';
+        hintRight.textContent = canLeft ? `← ${order[statusIdx - 1].toUpperCase()}` : '';
+      }
+    }, { passive: true });
+
+    card.addEventListener('touchend', () => {
+      if (!swiping) {
+        touchStartX = 0;
+        touchStartY = 0;
+        return;
+      }
+      const canRight = statusIdx < order.length - 1;
+      const canLeft = statusIdx > 0;
+      const finalDx = swipeDx;
+      swiping = false;
+      touchStartX = 0;
+      touchStartY = 0;
+      swipeDx = 0;
+      wrap.classList.remove('swiping-right', 'swiping-left');
+      card.style.transition = '';
+      card.style.transform = '';
+
+      if (finalDx > 74 && canRight) {
+        triggerHaptic();
+        updateTaskStatus(task.id, order[statusIdx + 1]);
+      } else if (finalDx < -74 && canLeft) {
+        triggerHaptic();
+        updateTaskStatus(task.id, order[statusIdx - 1]);
+      }
+    });
 
     card.addEventListener('dragstart', (e) => {
       state.draggedTaskId = task.id;
@@ -472,6 +778,13 @@
       badges.appendChild(dueEl);
     }
 
+    if (task.recurrence) {
+      const recEl = document.createElement('span');
+      recEl.className = 'badge recurrence-badge';
+      recEl.textContent = `🔁 ${task.recurrence}`;
+      badges.appendChild(recEl);
+    }
+
     for (const tag of task.tags || []) {
       const tagBtn = document.createElement('button');
       tagBtn.type = 'button';
@@ -533,6 +846,43 @@
       card.appendChild(subBox);
     }
 
+    // Focus timer bar if active for this card
+    if (state.focusTimer.taskId === task.id) {
+      const timerBar = document.createElement('div');
+      timerBar.className = 'focus-timer-bar';
+      const pctLeft = state.focusTimer.remainingSec / state.focusTimer.totalSec;
+      const offset = (56.55 * (1 - pctLeft)).toFixed(2);
+      timerBar.innerHTML = `
+        <div class="focus-timer-left">
+          <svg class="focus-ring" viewBox="0 0 24 24" aria-hidden="true">
+            <circle class="focus-ring-bg" cx="12" cy="12" r="9"></circle>
+            <circle class="focus-ring-fill" cx="12" cy="12" r="9" style="stroke-dashoffset:${offset}"></circle>
+          </svg>
+          <span class="focus-time-text">${formatTimerClock(state.focusTimer.remainingSec)}</span>
+        </div>
+      `;
+
+      const ctrls = document.createElement('div');
+      ctrls.className = 'focus-timer-controls';
+
+      const pauseBtn = document.createElement('button');
+      pauseBtn.type = 'button';
+      pauseBtn.className = 'btn btn-ghost btn-sm';
+      pauseBtn.textContent = state.focusTimer.running ? 'Pause' : 'Resume';
+      pauseBtn.addEventListener('click', () => toggleFocusTimer(task.id));
+
+      const stopBtn = document.createElement('button');
+      stopBtn.type = 'button';
+      stopBtn.className = 'btn btn-danger-ghost btn-sm';
+      stopBtn.textContent = 'Stop';
+      stopBtn.addEventListener('click', stopFocusTimer);
+
+      ctrls.appendChild(pauseBtn);
+      ctrls.appendChild(stopBtn);
+      timerBar.appendChild(ctrls);
+      card.appendChild(timerBar);
+    }
+
     // Actions row
     const actions = document.createElement('div');
     actions.className = 'task-actions';
@@ -540,7 +890,6 @@
     const moveGroup = document.createElement('div');
     moveGroup.className = 'task-move-group';
 
-    const order = ['todo', 'doing', 'done'];
     const idx = order.indexOf(task.status);
     if (idx > 0) {
       const prevBtn = document.createElement('button');
@@ -564,11 +913,21 @@
     const editGroup = document.createElement('div');
     editGroup.className = 'task-edit-group';
 
+    if (task.status !== 'done') {
+      const focusBtn = document.createElement('button');
+      focusBtn.type = 'button';
+      focusBtn.className = 'btn btn-ghost btn-sm';
+      focusBtn.textContent = state.focusTimer.taskId === task.id ? '⏱ Active' : '⏱ 25m';
+      focusBtn.title = 'Start 25-minute focus timer';
+      focusBtn.addEventListener('click', () => startFocusTimer(task.id));
+      editGroup.appendChild(focusBtn);
+    }
+
     const breakdownBtn = document.createElement('button');
     breakdownBtn.type = 'button';
     breakdownBtn.className = 'btn btn-ghost btn-sm';
     breakdownBtn.textContent = '✨ Break down';
-    breakdownBtn.title = 'Split into subtasks using Ollama';
+    breakdownBtn.title = 'Split into subtasks with AI';
     breakdownBtn.addEventListener('click', () => handleBreakdown(task, breakdownBtn));
 
     const editBtn = document.createElement('button');
@@ -592,18 +951,28 @@
     actions.appendChild(editGroup);
     card.appendChild(actions);
 
-    return card;
+    wrap.appendChild(card);
+    return { wrap, card };
   }
 
   async function patchTask(id, patch) {
     try {
-      const updated = await api(`/api/tasks/${encodeURIComponent(id)}`, {
+      const raw = await api(`/api/tasks/${encodeURIComponent(id)}`, {
         method: 'PUT',
         body: JSON.stringify(patch)
       });
+      const { nextRecurringTask, ...updated } = raw;
       state.tasks = state.tasks.map((t) => (t.id === id ? updated : t));
+      if (nextRecurringTask) {
+        state.tasks.unshift(nextRecurringTask);
+        state.highlightTaskId = nextRecurringTask.id;
+      }
+      cacheTasksLocally(state.tasks);
       populateTagFilter();
       renderBoard();
+      if (nextRecurringTask) {
+        showToast(`Next ${nextRecurringTask.recurrence} occurrence scheduled!`, 'info');
+      }
       return updated;
     } catch (err) {
       showToast(`Update failed: ${err.message}`, 'error');
@@ -611,23 +980,31 @@
     }
   }
 
-  async function updateTaskStatus(id, status) {
+  async function updateTaskStatus(id, status, skipUndo = false) {
     const task = state.tasks.find((t) => t.id === id);
     if (!task || task.status === status) return;
+    const prevStatus = task.status;
     const prevEl = document.querySelector(`.task-card[data-task-id="${CSS.escape(id)}"]`);
     const updated = await patchTask(id, { status });
     if (updated) {
+      triggerHaptic();
       if (status === 'done') {
+        if (state.focusTimer.taskId === id) stopFocusTimer();
         const doneCard = document.querySelector(`.task-card[data-task-id="${CSS.escape(id)}"]`);
         spawnConfettiBurst(doneCard || prevEl);
       }
-      showToast(`Moved "${updated.title}" to ${status.toUpperCase()}`, 'success');
+      showToast(
+        `Moved "${updated.title}" to ${status.toUpperCase()}`,
+        'success',
+        skipUndo ? null : () => updateTaskStatus(id, prevStatus, true)
+      );
     }
   }
 
   async function deleteTask(id) {
     const task = state.tasks.find((t) => t.id === id);
     if (!task) return;
+    const snapshot = { ...task, tags: [...(task.tags || [])], subtasks: [...(task.subtasks || [])] };
     const cardEl = document.querySelector(`.task-card[data-task-id="${CSS.escape(id)}"]`);
     try {
       const apiPromise = api(`/api/tasks/${encodeURIComponent(id)}`, { method: 'DELETE' });
@@ -637,10 +1014,22 @@
       } else {
         await apiPromise;
       }
+      if (state.focusTimer.taskId === id) stopFocusTimer();
       state.tasks = state.tasks.filter((t) => t.id !== id);
+      cacheTasksLocally(state.tasks);
       populateTagFilter();
       renderBoard();
-      showToast(`Deleted "${task.title}"`, 'info');
+      showToast(`Deleted "${task.title}"`, 'info', async () => {
+        const recreated = await api('/api/tasks', {
+          method: 'POST',
+          body: JSON.stringify(snapshot)
+        });
+        state.tasks.unshift(recreated);
+        state.highlightTaskId = recreated.id;
+        cacheTasksLocally(state.tasks);
+        populateTagFilter();
+        renderBoard();
+      });
     } catch (err) {
       if (cardEl) cardEl.classList.remove('is-deleting');
       showToast(`Delete failed: ${err.message}`, 'error');
@@ -699,6 +1088,9 @@
     const due = source?.due || '';
     els.taskDueDateField.value = due ? due.slice(0, 10) : '';
     els.taskDueTimeField.value = due.length > 10 ? due.slice(11, 16) : '';
+    if (els.taskRecurrenceField) {
+      els.taskRecurrenceField.value = source?.recurrence || '';
+    }
 
     els.taskTagsField.value = Array.isArray(source?.tags) ? source.tags.join(', ') : '';
     state.modalSubtasks = Array.isArray(source?.subtasks)
@@ -770,6 +1162,7 @@
       status: els.taskStatusField.value,
       priority: els.taskPriorityField.value,
       due,
+      recurrence: els.taskRecurrenceField ? els.taskRecurrenceField.value || null : null,
       tags: els.taskTagsField.value
         .split(',')
         .map((t) => t.trim())
@@ -779,12 +1172,17 @@
 
     try {
       if (id) {
-        const updated = await api(`/api/tasks/${encodeURIComponent(id)}`, {
+        const raw = await api(`/api/tasks/${encodeURIComponent(id)}`, {
           method: 'PUT',
           body: JSON.stringify(payload)
         });
+        const { nextRecurringTask, ...updated } = raw;
         state.tasks = state.tasks.map((t) => (t.id === id ? updated : t));
         state.highlightTaskId = updated.id;
+        if (nextRecurringTask) {
+          state.tasks.unshift(nextRecurringTask);
+          state.highlightTaskId = nextRecurringTask.id;
+        }
         showToast('Task updated.', 'success');
       } else {
         const created = await api('/api/tasks', {
@@ -795,6 +1193,7 @@
         state.highlightTaskId = created.id;
         showToast('Task added.', 'success');
       }
+      cacheTasksLocally(state.tasks);
       populateTagFilter();
       renderBoard();
       closeModal(els.taskModal);
@@ -825,10 +1224,11 @@
 
     const details = document.createElement('div');
     const dueTxt = parsed.due || 'None';
+    const recTxt = parsed.recurrence ? ` • Repeat: <strong>${parsed.recurrence}</strong>` : '';
     const tagsTxt = parsed.tags?.length ? parsed.tags.map((t) => `#${t}`).join(' ') : 'None';
     details.innerHTML = `
       <div><strong>Title:</strong> <span id="previewTitleVal"></span></div>
-      <div class="small muted">Priority: <strong>${parsed.priority}</strong> • Due: <strong>${dueTxt}</strong> • Tags: <strong>${tagsTxt}</strong></div>
+      <div class="small muted">Priority: <strong>${parsed.priority}</strong> • Due: <strong>${dueTxt}</strong>${recTxt} • Tags: <strong>${tagsTxt}</strong></div>
     `;
     details.querySelector('#previewTitleVal').textContent = parsed.title;
 
@@ -894,21 +1294,24 @@
     if (els.smartAddCard) els.smartAddCard.classList.add('is-thinking');
     els.smartAddSubmit.disabled = true;
     els.smartAddSubmit.textContent = 'Parsing…';
-    setSmartStatus('Asking local Ollama model to parse task… (may take a few seconds on ARM64)');
+    const activeLabel = state.provider === 'gemini' ? 'Gemini' : state.provider === 'ollama' ? 'Ollama' : 'AI';
+    setSmartStatus(`Asking ${activeLabel} to parse task…`);
 
     try {
       const data = await api('/api/ai/parse', {
         method: 'POST',
-        body: JSON.stringify({ text, autoSave })
+        body: JSON.stringify({ text, autoSave, provider: state.provider })
       });
 
       if (data.saved && data.task) {
         state.tasks.unshift(data.task);
         state.highlightTaskId = data.task.id;
+        cacheTasksLocally(state.tasks);
         populateTagFilter();
         renderBoard();
         els.smartAddInput.value = '';
-        setSmartStatus(`Added "${data.task.title}" (${data.task.priority})`, 'success');
+        triggerHaptic();
+        setSmartStatus(`Added "${data.task.title}" (${data.task.priority}) via ${data.provider || activeLabel}`, 'success');
         setTimeout(() => setSmartStatus(''), 3000);
       } else if (data.parsed) {
         setSmartStatus('');
@@ -916,7 +1319,7 @@
       }
     } catch (err) {
       setSmartStatus(`${err.message} (You can still use "+ New Task" manually.)`, 'error');
-      if (err.code === 'OFFLINE' || err.code === 'TIMEOUT' || err.code === 'MODEL_NOT_FOUND') {
+      if (err.code === 'OFFLINE' || err.code === 'TIMEOUT' || err.code === 'MODEL_NOT_FOUND' || err.code === 'MISSING_KEY' || err.code === 'INVALID_KEY') {
         showOllamaAlert('AI Smart Add unavailable', err.message, err.code !== 'MODEL_NOT_FOUND');
         checkHealth(false);
       }
@@ -940,18 +1343,21 @@
         method: 'POST',
         body: JSON.stringify({
           taskId: task.id,
-          saveToTask: true
+          saveToTask: true,
+          provider: state.provider
         })
       });
       if (data.task) {
         state.tasks = state.tasks.map((t) => (t.id === task.id ? data.task : t));
         state.highlightTaskId = task.id;
+        cacheTasksLocally(state.tasks);
         renderBoard();
+        triggerHaptic();
         showToast(`Added ${data.subtasks.length} subtasks to "${task.title}"`, 'success');
       }
     } catch (err) {
       showToast(err.message, 'error');
-      if (err.code === 'OFFLINE' || err.code === 'TIMEOUT' || err.code === 'MODEL_NOT_FOUND') {
+      if (err.code === 'OFFLINE' || err.code === 'TIMEOUT' || err.code === 'MODEL_NOT_FOUND' || err.code === 'MISSING_KEY') {
         showOllamaAlert('AI Breakdown unavailable', err.message, err.code !== 'MODEL_NOT_FOUND');
       }
     } finally {
@@ -967,7 +1373,7 @@
     els.copyPlanBtn.classList.add('hidden');
     els.regeneratePlanBtn.disabled = true;
     els.planBody.innerHTML = `
-      <p class="muted">Generating your daily plan with Ollama… Please wait.</p>
+      <p class="muted">Generating your daily plan… Please wait.</p>
       <div class="plan-skeleton" aria-hidden="true">
         <div class="skeleton-line"></div>
         <div class="skeleton-line"></div>
@@ -978,7 +1384,7 @@
     try {
       const data = await api('/api/ai/plan', {
         method: 'POST',
-        body: JSON.stringify({})
+        body: JSON.stringify({ provider: state.provider })
       });
       state.lastPlanText = data.plan || '';
       const focusHtml =
@@ -987,20 +1393,303 @@
               .map((item) => `<li>${escapeHtml(item)}</li>`)
               .join('')}</ul></div>`
           : '';
+      const via = data.provider ? ` via ${escapeHtml(data.provider)} (${escapeHtml(data.model || '')})` : '';
       els.planBody.innerHTML = `
         <p class="plan-text">${escapeHtml(data.plan)}</p>
         ${focusHtml}
-        <p class="small muted">Based on ${data.taskCount} active task(s).</p>
+        <p class="small muted">Based on ${data.taskCount} active task(s)${via}.</p>
       `;
       els.copyPlanBtn.classList.remove('hidden');
     } catch (err) {
       els.planBody.innerHTML = `<div class="smart-status error">${escapeHtml(err.message)}</div>`;
-      if (err.code === 'OFFLINE' || err.code === 'TIMEOUT' || err.code === 'MODEL_NOT_FOUND') {
+      if (err.code === 'OFFLINE' || err.code === 'TIMEOUT' || err.code === 'MODEL_NOT_FOUND' || err.code === 'MISSING_KEY') {
         showOllamaAlert('Daily Plan unavailable', err.message, err.code !== 'MODEL_NOT_FOUND');
       }
     } finally {
       els.regeneratePlanBtn.disabled = false;
     }
+  }
+
+  // AI Next Task Spotlight
+  async function pickNextTask() {
+    if (!els.nextTaskBtn) return;
+    const orig = els.nextTaskBtn.innerHTML;
+    els.nextTaskBtn.disabled = true;
+    els.nextTaskBtn.textContent = '🎯 Thinking…';
+    try {
+      const data = await api('/api/ai/next', {
+        method: 'POST',
+        body: JSON.stringify({ provider: state.provider })
+      });
+      if (!data.task) {
+        showToast(data.reason || 'No open tasks to pick!', 'info');
+        return;
+      }
+      state.spotlightTaskId = data.task.id;
+      els.nextSpotlightTitle.textContent = data.task.title;
+      els.nextSpotlightReason.textContent = data.reason;
+      els.nextSpotlight.classList.remove('hidden');
+      renderBoard();
+      triggerHaptic();
+      const el = document.querySelector(`.task-card[data-task-id="${CSS.escape(data.task.id)}"]`);
+      if (el) el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    } catch (err) {
+      showToast(err.message, 'error');
+    } finally {
+      els.nextTaskBtn.disabled = false;
+      els.nextTaskBtn.innerHTML = orig;
+    }
+  }
+
+  // Focus / Pomodoro Timer (25m)
+  function playTimerChime() {
+    try {
+      const AudioCtx = window.AudioContext || window.webkitAudioContext;
+      if (!AudioCtx) return;
+      const ctx = new AudioCtx();
+      const now = ctx.currentTime;
+      [523.25, 659.25, 783.99].forEach((freq, i) => {
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        osc.type = 'sine';
+        osc.frequency.value = freq;
+        gain.gain.setValueAtTime(0.08, now + i * 0.14);
+        gain.gain.exponentialRampToValueAtTime(0.001, now + i * 0.14 + 0.35);
+        osc.connect(gain);
+        gain.connect(ctx.destination);
+        osc.start(now + i * 0.14);
+        osc.stop(now + i * 0.14 + 0.36);
+      });
+    } catch {
+      // ignore audio errors
+    }
+  }
+
+  function startFocusTimer(taskId) {
+    if (state.focusTimer.intervalId) clearInterval(state.focusTimer.intervalId);
+    state.focusTimer = {
+      taskId,
+      totalSec: 25 * 60,
+      remainingSec: 25 * 60,
+      running: true,
+      intervalId: setInterval(tickFocusTimer, 1000)
+    };
+    triggerHaptic();
+    renderBoard();
+    showToast('25-minute focus timer started!', 'info');
+  }
+
+  function toggleFocusTimer(taskId) {
+    if (state.focusTimer.taskId !== taskId) return;
+    if (state.focusTimer.running) {
+      clearInterval(state.focusTimer.intervalId);
+      state.focusTimer.intervalId = null;
+      state.focusTimer.running = false;
+    } else {
+      state.focusTimer.running = true;
+      state.focusTimer.intervalId = setInterval(tickFocusTimer, 1000);
+    }
+    renderBoard();
+  }
+
+  function stopFocusTimer() {
+    if (state.focusTimer.intervalId) clearInterval(state.focusTimer.intervalId);
+    state.focusTimer = {
+      taskId: null,
+      totalSec: 25 * 60,
+      remainingSec: 25 * 60,
+      running: false,
+      intervalId: null
+    };
+    renderBoard();
+  }
+
+  function tickFocusTimer() {
+    if (!state.focusTimer.running || !state.focusTimer.taskId) return;
+    state.focusTimer.remainingSec -= 1;
+    const cardEl = document.querySelector(`.task-card[data-task-id="${CSS.escape(state.focusTimer.taskId)}"]`);
+    if (state.focusTimer.remainingSec <= 0) {
+      const task = state.tasks.find((t) => t.id === state.focusTimer.taskId);
+      const title = task ? task.title : 'Focus session';
+      stopFocusTimer();
+      playTimerChime();
+      triggerHaptic();
+      spawnConfettiBurst(cardEl);
+      showToast(`Focus complete: "${title}"!`, 'success');
+      try {
+        if (window.AndroidBridge && typeof window.AndroidBridge.notifyTimerDone === 'function') {
+          window.AndroidBridge.notifyTimerDone(title);
+        }
+      } catch {
+        // ignore
+      }
+      return;
+    }
+    if (cardEl) {
+      const timeEl = cardEl.querySelector('.focus-time-text');
+      const ringEl = cardEl.querySelector('.focus-ring-fill');
+      if (timeEl) timeEl.textContent = formatTimerClock(state.focusTimer.remainingSec);
+      if (ringEl) {
+        const pctLeft = state.focusTimer.remainingSec / state.focusTimer.totalSec;
+        ringEl.style.strokeDashoffset = (56.55 * (1 - pctLeft)).toFixed(2);
+      }
+    }
+  }
+
+  // Archive Done & Archive Modal
+  async function archiveDoneTasks() {
+    const doneCards = Array.from(els.columns.done.querySelectorAll('.task-card'));
+    if (doneCards.length === 0) {
+      showToast('No completed tasks to archive.', 'info');
+      return;
+    }
+    doneCards.forEach((c, idx) => {
+      setTimeout(() => c.classList.add('is-archiving'), idx * 35);
+    });
+    await new Promise((r) => setTimeout(r, 240));
+    try {
+      const res = await api('/api/tasks/archive', { method: 'POST' });
+      state.tasks = res.tasks || [];
+      cacheTasksLocally(state.tasks);
+      populateTagFilter();
+      renderBoard();
+      triggerHaptic();
+      showToast(`Archived ${res.archivedCount} completed task(s)`, 'success');
+    } catch (err) {
+      renderBoard();
+      showToast(`Archive failed: ${err.message}`, 'error');
+    }
+  }
+
+  async function openArchiveModal() {
+    openModal(els.archiveModal);
+    els.archiveList.innerHTML = '<p class="muted small">Loading archived tasks…</p>';
+    try {
+      const items = await api('/api/archive');
+      renderArchiveList(items);
+    } catch (err) {
+      els.archiveList.innerHTML = `<div class="smart-status error">${escapeHtml(err.message)}</div>`;
+    }
+  }
+
+  function renderArchiveList(items) {
+    if (!Array.isArray(items) || items.length === 0) {
+      els.archiveList.innerHTML = '<div class="empty-column">No archived tasks yet.</div>';
+      return;
+    }
+    els.archiveList.innerHTML = '';
+    items.forEach((item, idx) => {
+      const row = document.createElement('div');
+      row.className = 'archive-item';
+      row.style.animationDelay = `${Math.min(idx, 8) * 35}ms`;
+
+      const info = document.createElement('div');
+      info.className = 'archive-item-info';
+      const title = document.createElement('div');
+      title.className = 'archive-item-title';
+      title.textContent = item.title;
+      const meta = document.createElement('div');
+      meta.className = 'small muted';
+      meta.textContent = `${(item.priority || 'medium').toUpperCase()}${item.due ? ` • Due ${item.due}` : ''}`;
+      info.appendChild(title);
+      info.appendChild(meta);
+
+      const actions = document.createElement('div');
+      actions.className = 'archive-item-actions';
+
+      const restoreBtn = document.createElement('button');
+      restoreBtn.type = 'button';
+      restoreBtn.className = 'btn btn-secondary btn-sm';
+      restoreBtn.textContent = 'Restore';
+      restoreBtn.addEventListener('click', async () => {
+        try {
+          const res = await api(`/api/archive/${encodeURIComponent(item.id)}/restore`, {
+            method: 'POST'
+          });
+          if (res.restored) {
+            state.tasks.unshift(res.restored);
+            state.highlightTaskId = res.restored.id;
+            cacheTasksLocally(state.tasks);
+            populateTagFilter();
+            renderBoard();
+          }
+          row.remove();
+          if (els.archiveList.children.length === 0) renderArchiveList([]);
+          showToast(`Restored "${item.title}"`, 'success');
+        } catch (err) {
+          showToast(err.message, 'error');
+        }
+      });
+
+      const delBtn = document.createElement('button');
+      delBtn.type = 'button';
+      delBtn.className = 'btn btn-danger-ghost btn-sm';
+      delBtn.textContent = 'Del';
+      delBtn.addEventListener('click', async () => {
+        try {
+          await api(`/api/archive/${encodeURIComponent(item.id)}`, { method: 'DELETE' });
+          row.remove();
+          if (els.archiveList.children.length === 0) renderArchiveList([]);
+        } catch (err) {
+          showToast(err.message, 'error');
+        }
+      });
+
+      actions.appendChild(restoreBtn);
+      actions.appendChild(delBtn);
+      row.appendChild(info);
+      row.appendChild(actions);
+      els.archiveList.appendChild(row);
+    });
+  }
+
+  // Voice Input for Smart Add
+  function initVoiceInput() {
+    if (!els.voiceAddBtn) return;
+    const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
+    if (!SpeechRec) {
+      els.voiceAddBtn.addEventListener('click', () => {
+        showToast('Voice dictation is unavailable in this browser/WebView.', 'info');
+      });
+      return;
+    }
+
+    let recognition = null;
+    let listening = false;
+
+    els.voiceAddBtn.addEventListener('click', () => {
+      if (listening && recognition) {
+        recognition.stop();
+        return;
+      }
+      recognition = new SpeechRec();
+      recognition.lang = 'en-US';
+      recognition.interimResults = false;
+      recognition.maxAlternatives = 1;
+
+      recognition.onstart = () => {
+        listening = true;
+        els.voiceAddBtn.classList.add('listening');
+        setSmartStatus('Listening… speak your task.');
+      };
+      recognition.onresult = (event) => {
+        const transcript = event.results?.[0]?.[0]?.transcript || '';
+        if (transcript) {
+          els.smartAddInput.value = transcript;
+          els.smartAddInput.focus();
+          setSmartStatus('');
+        }
+      };
+      recognition.onerror = (event) => {
+        setSmartStatus(`Voice error: ${event.error}`, 'error');
+      };
+      recognition.onend = () => {
+        listening = false;
+        els.voiceAddBtn.classList.remove('listening');
+      };
+
+      recognition.start();
+    });
   }
 
   function escapeHtml(str) {
@@ -1237,13 +1926,65 @@
       renderBoard();
     });
     els.clearFiltersBtn.addEventListener('click', () => {
-      state.filters = { q: '', status: 'all', priority: 'all', tag: 'all' };
+      state.filters = { q: '', status: 'all', priority: 'all', tag: 'all', quick: 'all', sort: els.sortSelect ? els.sortSelect.value : 'newest' };
       els.searchInput.value = '';
       els.filterStatus.value = 'all';
       els.filterPriority.value = 'all';
       els.filterTag.value = 'all';
+      document.querySelectorAll('.quick-chip').forEach((c) => {
+        c.classList.toggle('active', c.dataset.quick === 'all');
+      });
       renderBoard();
     });
+
+    if (els.sortSelect) {
+      els.sortSelect.addEventListener('change', () => {
+        state.filters.sort = els.sortSelect.value;
+        renderBoard();
+      });
+    }
+
+    if (els.quickChips) {
+      els.quickChips.querySelectorAll('.quick-chip').forEach((chip) => {
+        chip.addEventListener('click', () => {
+          state.filters.quick = chip.dataset.quick || 'all';
+          els.quickChips.querySelectorAll('.quick-chip').forEach((c) => {
+            c.classList.toggle('active', c === chip);
+          });
+          renderBoard();
+        });
+      });
+    }
+
+    if (els.providerSwitch) {
+      els.providerSwitch.querySelectorAll('.provider-opt').forEach((opt) => {
+        opt.addEventListener('click', () => {
+          state.provider = opt.dataset.provider || 'auto';
+          localStorage.setItem('ai-todo-provider', state.provider);
+          checkHealth(true);
+        });
+      });
+    }
+
+    if (els.nextTaskBtn) els.nextTaskBtn.addEventListener('click', pickNextTask);
+    if (els.nextSpotlightStartBtn) {
+      els.nextSpotlightStartBtn.addEventListener('click', () => {
+        if (state.spotlightTaskId) {
+          updateTaskStatus(state.spotlightTaskId, 'doing');
+        }
+        els.nextSpotlight.classList.add('hidden');
+      });
+    }
+    if (els.nextSpotlightDismissBtn) {
+      els.nextSpotlightDismissBtn.addEventListener('click', () => {
+        els.nextSpotlight.classList.add('hidden');
+        state.spotlightTaskId = null;
+        renderBoard();
+      });
+    }
+
+    if (els.archiveDoneBtn) els.archiveDoneBtn.addEventListener('click', archiveDoneTasks);
+    if (els.archiveModalBtn) els.archiveModalBtn.addEventListener('click', openArchiveModal);
 
     els.dailyPlanBtn.addEventListener('click', generateDailyPlan);
     els.regeneratePlanBtn.addEventListener('click', generateDailyPlan);
@@ -1293,6 +2034,7 @@
   // Bootstrap
   initTheme();
   bindEvents();
+  initVoiceInput();
   initDragAndDrop();
   loadTasks();
   checkHealth(true);

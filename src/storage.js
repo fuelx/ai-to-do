@@ -97,6 +97,31 @@ class TaskStorage {
       return merged;
     });
   }
+
+  async removeWhere(predicate) {
+    return this.withLock(async () => {
+      const tasks = await this.readTasks();
+      const removed = [];
+      const kept = [];
+      for (const t of tasks) {
+        if (predicate(t)) removed.push(t);
+        else kept.push(t);
+      }
+      if (removed.length > 0) {
+        await this.writeTasks(kept);
+      }
+      return { removed, kept };
+    });
+  }
+
+  async prependAll(items) {
+    return this.withLock(async () => {
+      const existing = await this.readTasks();
+      const updated = [...items, ...existing];
+      await this.writeTasks(updated);
+      return updated;
+    });
+  }
 }
 
 module.exports = { TaskStorage };
