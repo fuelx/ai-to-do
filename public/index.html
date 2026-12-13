@@ -423,11 +423,16 @@
 
           <div class="field">
             <label for="geminiModelSelect">Gemini Model</label>
-            <select id="geminiModelSelect">
-              <option value="gemini-2.5-flash">gemini-2.5-flash (Fast &amp; Balanced)</option>
-              <option value="gemini-2.5-pro">gemini-2.5-pro (Higher Reasoning)</option>
-              <option value="gemini-2.0-flash">gemini-2.0-flash</option>
-            </select>
+            <div class="key-input-wrap">
+              <select id="geminiModelSelect">
+                <option value="gemini-3.8-flash">gemini-3.8-flash</option>
+                <option value="gemini-4-hydrogen">gemini-4-hydrogen</option>
+                <option value="gemini-3.6-flash">gemini-3.6-flash</option>
+                <option value="gemini-2.5-flash">gemini-2.5-flash</option>
+                <option value="gemini-2.0-flash">gemini-2.0-flash</option>
+              </select>
+              <button id="loadGeminiModelsBtn" class="btn btn-secondary btn-sm" type="button" title="Fetch live models supported by your key">Load Models</button>
+            </div>
           </div>
 
           <div id="aiSetupFeedback" class="smart-status hidden"></div>

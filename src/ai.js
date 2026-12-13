@@ -45,13 +45,13 @@ class AiRouter {
       const effectiveModel = geminiModelOverride && String(geminiModelOverride).trim()
         ? String(geminiModelOverride).trim()
         : this.gemini.model;
-      const data = await this.gemini.generateStrictJson({
+      const result = await this.gemini.generateStrictJson({
         system,
         prompt,
         apiKeyOverride: geminiKeyOverride,
         modelOverride: effectiveModel
       });
-      return { data, provider: 'gemini', model: effectiveModel };
+      return { data: result.data, provider: 'gemini', model: result.model || effectiveModel };
     }
     const data = await this.ollama.generateStrictJson({ system, prompt, schema });
     return { data, provider: 'ollama', model: this.ollama.model };

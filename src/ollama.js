@@ -46,8 +46,8 @@ class OllamaClient {
   constructor(config) {
     this.baseUrl = config.ollamaUrl;
     this.model = config.model;
-    this.aiTimeoutMs = config.aiTimeoutMs;
-    this.healthTimeoutMs = config.healthTimeoutMs;
+    this.aiTimeoutMs = config.ollamaTimeoutMs || config.aiTimeoutMs || 180000;
+    this.healthTimeoutMs = config.healthTimeoutMs || 5000;
   }
 
   async fetchWithTimeout(url, options, timeoutMs) {

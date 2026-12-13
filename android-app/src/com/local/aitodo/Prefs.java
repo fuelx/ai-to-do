@@ -13,7 +13,7 @@ public final class Prefs {
 
     public static final String DEFAULT_SERVER_URL = "http://localhost:3000";
     public static final int DEFAULT_LEAD_MINUTES = 60;
-    public static final String DEFAULT_GEMINI_MODEL = "gemini-2.5-flash";
+    public static final String DEFAULT_GEMINI_MODEL = "gemini-3.8-flash";
 
     private Prefs() {}
 

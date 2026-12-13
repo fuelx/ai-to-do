@@ -4,9 +4,10 @@
   "aiProvider": "auto",
   "ollamaUrl": "http://localhost:11434",
   "model": "llama3.2:1b",
-  "geminiModel": "gemini-2.5-flash",
-  "aiTimeoutMs": 45000,
-  "healthTimeoutMs": 3000,
+  "geminiModel": "gemini-3.8-flash",
+  "aiTimeoutMs": 60000,
+  "ollamaTimeoutMs": 180000,
+  "healthTimeoutMs": 5000,
   "tasksFile": "./tasks.json",
   "archiveFile": "./archive.json"
 }

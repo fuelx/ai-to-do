@@ -74,8 +74,20 @@ app.get('/api/health', async (req, res) => {
       port: config.port,
       ollamaUrl: config.ollamaUrl,
       aiTimeoutMs: config.aiTimeoutMs,
+      ollamaTimeoutMs: config.ollamaTimeoutMs,
       ...aiHealth
     });
+  } catch (err) {
+    handleRouteError(res, err);
+  }
+});
+
+// List available Gemini models for the supplied/configured key
+app.get('/api/ai/gemini/models', async (req, res) => {
+  try {
+    const { geminiKeyOverride } = getGeminiOverrides(req);
+    const models = await gemini.listModels(geminiKeyOverride);
+    res.json({ models });
   } catch (err) {
     handleRouteError(res, err);
   }

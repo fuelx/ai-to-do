@@ -12,9 +12,10 @@ const DEFAULTS = {
   aiProvider: 'auto',
   ollamaUrl: 'http://localhost:11434',
   model: 'llama3.2:1b',
-  geminiModel: 'gemini-2.5-flash',
-  aiTimeoutMs: 45000,
-  healthTimeoutMs: 3000,
+  geminiModel: 'gemini-3.8-flash',
+  aiTimeoutMs: 60000,
+  ollamaTimeoutMs: 180000,
+  healthTimeoutMs: 5000,
   tasksFile: './tasks.json',
   archiveFile: './archive.json'
 };
@@ -83,6 +84,10 @@ function loadConfig() {
   if (process.env.AI_TIMEOUT_MS) {
     const ms = Number(process.env.AI_TIMEOUT_MS);
     if (Number.isFinite(ms) && ms >= 1000) merged.aiTimeoutMs = ms;
+  }
+  if (process.env.OLLAMA_TIMEOUT_MS) {
+    const ms = Number(process.env.OLLAMA_TIMEOUT_MS);
+    if (Number.isFinite(ms) && ms >= 1000) merged.ollamaTimeoutMs = ms;
   }
 
   // Never keep secrets in tracked config.json; read from env or untracked config.local.json

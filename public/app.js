@@ -11,7 +11,8 @@
     },
     provider: localStorage.getItem('ai-todo-provider') || 'auto',
     geminiApiKey: localStorage.getItem('ai-todo-gemini-key') || '',
-    geminiModel: localStorage.getItem('ai-todo-gemini-model') || 'gemini-2.5-flash',
+    geminiModel: localStorage.getItem('ai-todo-gemini-model') || 'gemini-3.8-flash',
+    availableGeminiModels: [],
     health: null,
     modalSubtasks: [],
     draggedTaskId: null,
@@ -119,6 +120,7 @@
     geminiKeyInput: document.getElementById('geminiKeyInput'),
     toggleGeminiKeyVisBtn: document.getElementById('toggleGeminiKeyVisBtn'),
     geminiModelSelect: document.getElementById('geminiModelSelect'),
+    loadGeminiModelsBtn: document.getElementById('loadGeminiModelsBtn'),
     aiSetupFeedback: document.getElementById('aiSetupFeedback'),
     saveGeminiSetupBtn: document.getElementById('saveGeminiSetupBtn'),
     clearGeminiKeyBtn: document.getElementById('clearGeminiKeyBtn'),
@@ -351,6 +353,34 @@
     els.aiSetupFeedback.className = `smart-status ${type}`;
   }
 
+  function populateGeminiModelOptions(models, selectedModel) {
+    if (!els.geminiModelSelect) return;
+    if (!Array.isArray(models) || models.length === 0) {
+      if (selectedModel) {
+        const exists = Array.from(els.geminiModelSelect.options).some((o) => o.value === selectedModel);
+        if (!exists) {
+          const opt = document.createElement('option');
+          opt.value = selectedModel;
+          opt.textContent = selectedModel;
+          els.geminiModelSelect.prepend(opt);
+        }
+        els.geminiModelSelect.value = selectedModel;
+      }
+      return;
+    }
+
+    state.availableGeminiModels = models;
+    els.geminiModelSelect.innerHTML = '';
+    for (const m of models) {
+      const opt = document.createElement('option');
+      opt.value = m;
+      opt.textContent = m;
+      els.geminiModelSelect.appendChild(opt);
+    }
+    const target = selectedModel && models.includes(selectedModel) ? selectedModel : models[0];
+    els.geminiModelSelect.value = target;
+  }
+
   function openAiSetupModal() {
     if (!els.aiSetupModal) return;
     if (els.geminiKeyInput) {
@@ -360,9 +390,8 @@
       els.geminiKeyInput.placeholder =
         !state.geminiApiKey && hint ? `Server key active (${hint}) — paste to override` : 'AIza...';
     }
-    if (els.geminiModelSelect) {
-      els.geminiModelSelect.value = state.geminiModel || 'gemini-2.5-flash';
-    }
+    const liveModels = state.health?.gemini?.availableModels || state.availableGeminiModels;
+    populateGeminiModelOptions(liveModels, state.geminiModel || 'gemini-3.8-flash');
     if (els.clearGeminiKeyBtn) {
       els.clearGeminiKeyBtn.classList.toggle('hidden', !state.geminiApiKey);
     }
@@ -398,7 +427,13 @@
       const ol = data.ollama || {};
 
       if (active === 'gemini') {
+        if (Array.isArray(gm.availableModels) && gm.availableModels.length > 0) {
+          populateGeminiModelOptions(gm.availableModels, gm.modelConfigured || state.geminiModel);
+        }
         if (gm.reachable && gm.modelAvailable) {
+          if (gm.modelConfigured && gm.modelConfigured !== state.geminiModel && state.geminiApiKey) {
+            persistGeminiConfig(state.geminiApiKey, gm.modelConfigured);
+          }
           els.healthBadge.className = 'health-pill health-ok';
           els.healthText.textContent = `Gemini: ${gm.modelConfigured}`;
           els.ollamaAlert.classList.add('hidden');
@@ -2020,17 +2055,47 @@
       });
     }
 
+    if (els.loadGeminiModelsBtn) {
+      els.loadGeminiModelsBtn.addEventListener('click', async () => {
+        const enteredKey = (els.geminiKeyInput?.value || '').trim() || state.geminiApiKey;
+        if (!enteredKey) {
+          setAiSetupFeedback('Paste your Gemini API key first to load your available models.', 'error');
+          return;
+        }
+        els.loadGeminiModelsBtn.disabled = true;
+        els.loadGeminiModelsBtn.textContent = 'Loading…';
+        const prevKey = state.geminiApiKey;
+        state.geminiApiKey = enteredKey;
+        try {
+          const res = await api('/api/ai/gemini/models');
+          const models = res.models || [];
+          if (models.length === 0) {
+            setAiSetupFeedback('Key accepted, but no generateContent models were returned.', 'error');
+          } else {
+            populateGeminiModelOptions(models, state.geminiModel);
+            setAiSetupFeedback(`Loaded ${models.length} model(s) from Google.`, 'success');
+          }
+        } catch (err) {
+          setAiSetupFeedback(err.message, 'error');
+        } finally {
+          state.geminiApiKey = prevKey;
+          els.loadGeminiModelsBtn.disabled = false;
+          els.loadGeminiModelsBtn.textContent = 'Load Models';
+        }
+      });
+    }
+
     if (els.saveGeminiSetupBtn) {
       els.saveGeminiSetupBtn.addEventListener('click', async () => {
         const enteredKey = (els.geminiKeyInput?.value || '').trim();
-        const selectedModel = els.geminiModelSelect?.value || 'gemini-2.5-flash';
+        let selectedModel = els.geminiModelSelect?.value || 'gemini-3.8-flash';
         if (!enteredKey) {
           setAiSetupFeedback('Please paste your Gemini API key first (or tap Sign in with Google above).', 'error');
           return;
         }
         els.saveGeminiSetupBtn.disabled = true;
         els.saveGeminiSetupBtn.textContent = 'Testing…';
-        setAiSetupFeedback('Verifying Gemini API key…');
+        setAiSetupFeedback('Verifying Gemini API key & loading models…');
 
         const prevKey = state.geminiApiKey;
         const prevModel = state.geminiModel;
@@ -2039,6 +2104,11 @@
         try {
           const health = await api('/api/health?provider=gemini');
           if (health.gemini?.reachable && health.gemini?.modelAvailable) {
+            const liveModels = health.gemini.availableModels || [];
+            if (liveModels.length > 0) {
+              selectedModel = health.gemini.recommendedModel || health.gemini.modelConfigured || liveModels[0];
+              populateGeminiModelOptions(liveModels, selectedModel);
+            }
             persistGeminiConfig(enteredKey, selectedModel);
             state.provider = 'gemini';
             localStorage.setItem('ai-todo-provider', 'gemini');
